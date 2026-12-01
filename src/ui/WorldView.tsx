@@ -20,6 +20,7 @@ import { offThread } from '../geo/offthread';
 import { walkArea } from '../geo/walk';
 import { Dashboard, fmt, Inspector, SimBar } from './Panels';
 import { SearchBox } from './SearchBox';
+import { Logo } from './Logo';
 import { Tour, type TourSignals } from './Tour';
 import { suggested } from './challenges';
 import { advise, type Insight } from './advisor';
@@ -553,7 +554,7 @@ export default function WorldView({ project: initial, onExit, onOpenPlace }: { p
       <div className="viewport" ref={host} />
 
       <header className="topbar">
-        <button className="brand small" onClick={onExit} title="Back to start"><span className="logo" /><span className="hide-sm">Ptah</span></button>
+        <button className="brand small" onClick={onExit} title="Back to start"><Logo size={22} /><span className="hide-sm">Ptah</span></button>
         <div className="project">
           <input
             value={project.name}

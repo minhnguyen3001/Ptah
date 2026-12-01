@@ -1,3 +1,5 @@
+<img src="public/favicon.svg" alt="" width="56" height="56" align="left" />
+
 # Ptah: Real-World City Simulator
 
 ![Status](https://img.shields.io/badge/status-under%20development-yellow)
@@ -10,7 +12,7 @@
 
 A browser-based **3D city-building and urban-planning simulator** built on **real-world geography**. Search almost any place on Earth, walk its real streets and buildings in 3D, redesign them, and watch a living simulation of people, cars, bikes, buses and trains react to your plan.
 
-This is **Minh Nguyen's** project, built and hosted entirely with **free, open data and free services**.
+This is **Minh Nguyen's** project, developed with the assistance of [Claude Code](https://www.anthropic.com/claude-code), and built and hosted entirely with **free, open data and free services**.
 
 **▶ Play it now: https://minhnguyen3001.github.io/Ptah/** (no install, no account; best in a recent Chrome or Edge on a desktop or laptop)
 
