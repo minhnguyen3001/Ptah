@@ -15,7 +15,7 @@ import { profileFor } from '../sim/region';
 import type { CityEvent, DayType, SimStats, Weather } from '../sim/simulation';
 import type { Building, Vec2 } from '../geo/types';
 import { centroid } from '../geo/util';
-import { accessJob, cityMetrics, computeAccess, type Access } from './metrics';
+import { accessJob, cityMetrics, computeAccess, slimRoads, type Access } from './metrics';
 import { offThread } from '../geo/offthread';
 import { walkArea } from '../geo/walk';
 import { Dashboard, fmt, Inspector, SimBar } from './Panels';
@@ -758,6 +758,7 @@ export default function WorldView({ project: initial, onExit, onOpenPlace }: { p
  */
 const accessCache = new WeakMap<WorldData, Access>();
 const accessPending = new WeakSet<WorldData>();
+const roadsSent = new WeakSet<WorldData['roads']>();
 function useAccess(worlds: (WorldData | null | undefined)[]): (slot: number) => Access | null {
   const [version, bump] = useState(0);
   const last = useRef<(Access | null)[]>([]);
@@ -765,13 +766,17 @@ function useAccess(worlds: (WorldData | null | undefined)[]): (slot: number) => 
     for (const w of worlds) {
       if (!w || accessCache.has(w) || accessPending.has(w)) continue;
       accessPending.add(w);
-      const job = accessJob(w);
-      offThread({ kind: 'access', job }, () => computeAccess(job))
+      const job = accessJob(w, !roadsSent.has(w.roads));
+      roadsSent.add(w.roads);
+      offThread({ kind: 'access', job }, () => computeAccess({ ...job, roads: slimRoads(w.roads) }))
         .then((a) => {
           accessCache.set(w, a);
           bump((v) => v + 1);
         })
-        .catch(() => accessPending.delete(w));
+        .catch(() => {
+          accessPending.delete(w); // retried on the next render, with the street list
+          roadsSent.delete(w.roads);
+        });
     }
   });
   // a stable function while nothing changed, so metrics memos downstream don't recompute

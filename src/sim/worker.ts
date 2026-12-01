@@ -7,6 +7,7 @@ import { encodeFrame, infoOf, type ToWorker } from './protocol';
 let sim: Simulation | null = null;
 let watched: number | null = null;
 let frames = 0;
+let parts: Record<string, unknown> | null = null; // world being assembled from 'part' messages
 
 self.onmessage = (e: MessageEvent<ToWorker>) => {
   try {
@@ -17,8 +18,16 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
 };
 
 function handle(m: ToWorker) {
+  if (m.t === 'part') {
+    const v = JSON.parse(m.json);
+    if (!m.key) parts = v;
+    else (parts![m.key] as unknown[]).push(...(v as unknown[]));
+    return;
+  }
   if (m.t === 'init') {
-    sim = new Simulation(m.world as WorldData, m.region as RegionProfile, m.maxAgents, m.seed);
+    const world = (m.world ?? parts) as WorldData;
+    parts = null;
+    sim = new Simulation(world, m.region as RegionProfile, m.maxAgents, m.seed);
     sim.time = m.time;
     sim.step(0);
     self.postMessage(infoOf(sim));

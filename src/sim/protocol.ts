@@ -3,6 +3,8 @@ import { AGENT_KINDS, type AgentInfo, type AgentKind, type SimParams, type Signa
 
 export type ToWorker =
   | { t: 'init'; world: unknown; region: unknown; maxAgents: number; seed: number; time: number }
+  /** The world arrives in JSON slices before an `init` with world: null, so the main thread never stalls on one big copy. */
+  | { t: 'part'; key: string; json: string }
   | { t: 'step'; dt: number }
   | { t: 'time'; time: number }
   | { t: 'watch'; id: number | null }

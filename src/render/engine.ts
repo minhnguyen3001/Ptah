@@ -80,7 +80,16 @@ export interface DetailZone {
 }
 
 /** Split a city-ring tile into 4×4 parts (by feature position) with their own keys, so no single build stalls a frame. */
+const splitCache = new WeakMap<ContextTile, ContextTile[]>(); // tiles are immutable once loaded; splitting all of them on every detail change cost ~35 ms
 function splitTile(t: ContextTile): ContextTile[] {
+  const hit = splitCache.get(t);
+  if (hit) return hit;
+  const parts = splitTileUncached(t);
+  splitCache.set(t, parts);
+  return parts;
+}
+
+function splitTileUncached(t: ContextTile): ContextTile[] {
   const S = 4;
   const cell = (v: number, c: number) => Math.max(0, Math.min(S - 1, Math.floor((v - c) / 450 + S / 2)));
   const q = (p: Vec2) => cell(p[0], t.center[0]) + S * cell(p[1], t.center[1]);

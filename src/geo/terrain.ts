@@ -1,5 +1,6 @@
 import type { LatLon } from './types';
 import { makeProjection } from './util';
+import { offThread } from './offthread';
 
 /**
  * Terrain heightfield in local meters, relative to the ground height at the project origin.
@@ -83,8 +84,17 @@ async function loadTile(z: number, x: number, y: number, signal?: AbortSignal): 
   return ctx.getImageData(0, 0, bmp.width, bmp.height);
 }
 
-/** Fetch DEM tiles covering the area and build the heightfield. Resolves undefined (flat) on any failure. */
+/**
+ * Fetch DEM tiles covering the area and build the heightfield, in the background worker (decoding the images
+ * took 40–70 ms on the main thread each time the loaded area grew). Resolves undefined (flat) on any failure.
+ */
 export async function fetchTerrain(center: LatLon, radius: number, signal?: AbortSignal): Promise<Terrain | undefined> {
+  const t = await offThread({ kind: 'terrain', center, radius }, () => fetchTerrainHere(center, radius, signal)).catch(() => undefined);
+  if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+  return t;
+}
+
+export async function fetchTerrainHere(center: LatLon, radius: number, signal?: AbortSignal): Promise<Terrain | undefined> {
   try {
     const extent = radius * 1.35;
     const Z = extent > 3000 ? 13 : ZOOM;
