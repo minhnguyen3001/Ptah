@@ -40,6 +40,9 @@ export function buildingGeometry(b: Building, color: THREE.Color, base = 0): THR
     : b.use === 'industrial' || b.use === 'parking' ? 3
     : b.use === 'commercial' || (b.height > 9 && b.use !== 'residential' && hash01(b.id + 's') < 0.4) ? 4 // shops on the ground floor
     : 1;
+  // Small rectangular houses get a pitched roof; flat-roofed masonry buildings get a parapet (walls rise past the roof)
+  const gable = pitchedRoof(b, pts);
+  const top = h + (!gable && (style === 1 || style === 4) && b.height >= 8 ? 0.9 : 0);
   let u = 0;
   for (let i = 0; i < pts.length; i++) {
     const [x1, y1] = pts[i];
@@ -48,8 +51,8 @@ export function buildingGeometry(b: Building, color: THREE.Color, base = 0): THR
     if (len < 1e-3) continue;
     const nx = (y2 - y1) / len;
     const nz = (x2 - x1) / len;
-    const A = [x1, base, -y1], B = [x2, base, -y2], C = [x2, h, -y2], D = [x1, h, -y1];
-    const fa = [u, 0], fb = [u + len, 0], fc = [u + len, b.height], fd = [u, b.height];
+    const A = [x1, base, -y1], B = [x2, base, -y2], C = [x2, top, -y2], D = [x1, top, -y1];
+    const fa = [u, 0], fb = [u + len, 0], fc = [u + len, top - base], fd = [u, top - base];
     for (const [p, f] of [[A, fa], [B, fb], [C, fc], [A, fa], [C, fc], [D, fd]] as const) {
       pos.push(...p);
       nrm.push(nx, 0, nz);
@@ -59,14 +62,22 @@ export function buildingGeometry(b: Building, color: THREE.Color, base = 0): THR
     }
     u += len;
   }
-  // Small rectangular houses get a pitched (gable) roof along their long axis.
-  const gable = pitchedRoof(b, pts);
   if (gable) {
     const rc = new THREE.Color(hash01(b.id + 'r') < 0.5 ? 0x9c5a44 : 0x6b6f78).offsetHSL(0, 0, hash01(b.id) * 0.08 - 0.04);
     const ridge = h + gable.rise;
     const [a, bb, c, d] = gable.quad; // a-b and c-d are the long sides
-    const mid1: Vec2 = [(bb[0] + c[0]) / 2, (bb[1] + c[1]) / 2];
-    const mid2: Vec2 = [(d[0] + a[0]) / 2, (d[1] + a[1]) / 2];
+    let mid1: Vec2 = [(bb[0] + c[0]) / 2, (bb[1] + c[1]) / 2];
+    let mid2: Vec2 = [(d[0] + a[0]) / 2, (d[1] + a[1]) / 2];
+    // hipped variant: pull the ridge in from both ends so the short ends slope too
+    const hipped = hash01(b.id + 'h') < 0.45;
+    if (hipped) {
+      const len = Math.hypot(mid1[0] - mid2[0], mid1[1] - mid2[1]);
+      const inset = Math.min(len * 0.45, Math.hypot(c[0] - bb[0], c[1] - bb[1]) / 2);
+      const ux = (mid1[0] - mid2[0]) / (len || 1);
+      const uy = (mid1[1] - mid2[1]) / (len || 1);
+      mid1 = [mid1[0] - ux * inset, mid1[1] - uy * inset];
+      mid2 = [mid2[0] + ux * inset, mid2[1] + uy * inset];
+    }
     const tri = (p1: [number, number, number], p2: [number, number, number], p3: [number, number, number], col: THREE.Color) => {
       const n = new THREE.Vector3(...p2).sub(new THREE.Vector3(...p1)).cross(new THREE.Vector3(...p3).sub(new THREE.Vector3(...p1))).normalize();
       if (n.y < -1e-6) [p2, p3] = [p3, p2];
@@ -86,9 +97,9 @@ export function buildingGeometry(b: Building, color: THREE.Color, base = 0): THR
     tri(P(a, h), P(mid1, ridge), P(mid2, ridge), rc);
     tri(P(c, h), P(d, h), P(mid2, ridge), rc);
     tri(P(c, h), P(mid2, ridge), P(mid1, ridge), rc);
-    // gable ends (wall colour)
-    tri(P(bb, h), P(c, h), P(mid1, ridge), color);
-    tri(P(d, h), P(a, h), P(mid2, ridge), color);
+    // ends: wall-coloured gables, or roof slopes when hipped
+    tri(P(bb, h), P(c, h), P(mid1, ridge), hipped ? rc : color);
+    tri(P(d, h), P(a, h), P(mid2, ridge), hipped ? rc : color);
     return finish();
   }
   const tris = THREE.ShapeUtils.triangulateShape(pts.map((p) => new THREE.Vector2(p[0], p[1])), []);
