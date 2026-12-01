@@ -88,8 +88,8 @@ function snap(g: WalkGraph, p: Vec2): { s: number; a: number; b: number; da: num
   return best;
 }
 
-/** Returns a test "is p within maxM walking metres of any source?" (multi-source Dijkstra, cut off at maxM). */
-export function walkReach(roads: Road[], sources: Vec2[], maxM: number): (p: Vec2) => boolean {
+/** Shortest walking distance from the sources to every street vertex, cut off at maxM (multi-source Dijkstra). */
+function spread(roads: Road[], sources: Vec2[], maxM: number) {
   let g = graphs.get(roads);
   if (!g) graphs.set(roads, (g = build(roads)));
   const graph = g;
@@ -143,6 +143,41 @@ export function walkReach(roads: Road[], sources: Vec2[], maxM: number): (p: Vec
     if (d > dist[v]) continue;
     for (const e of graph.adj[v]) push(e.to, d + e.len);
   }
+  return { graph, dist, onSeg, offNet };
+}
+
+/** The street pieces within maxM walking metres of `from`, as line segments (for drawing a walk area). */
+export function walkArea(roads: Road[], from: Vec2, maxM: number): [Vec2, Vec2][] {
+  const { graph, dist, onSeg } = spread(roads, [from], maxM);
+  const out: [Vec2, Vec2][] = [];
+  graph.segs.forEach(([a, b], s) => {
+    const A = graph.pos[a];
+    const B = graph.pos[b];
+    const L = Math.hypot(B[0] - A[0], B[1] - A[1]);
+    // reachable stretches measured from A: in from either end, and both ways from a start point on this segment
+    const spans: [number, number][] = [];
+    if (dist[a] <= maxM) spans.push([0, Math.min(L, maxM - dist[a])]);
+    if (dist[b] <= maxM) spans.push([Math.max(0, L - (maxM - dist[b])), L]);
+    for (const q of onSeg.get(s) ?? []) if (q.off <= maxM) spans.push([Math.max(0, q.along - (maxM - q.off)), Math.min(L, q.along + (maxM - q.off))]);
+    if (!spans.length) return;
+    spans.sort((x, y) => x[0] - y[0]);
+    const at = (t: number): Vec2 => [A[0] + ((B[0] - A[0]) * t) / (L || 1), A[1] + ((B[1] - A[1]) * t) / (L || 1)];
+    let [s0, s1] = spans[0];
+    for (const [x0, x1] of spans.slice(1)) {
+      if (x0 <= s1) s1 = Math.max(s1, x1);
+      else {
+        out.push([at(s0), at(s1)]);
+        [s0, s1] = [x0, x1];
+      }
+    }
+    if (s1 - s0 > 0.5) out.push([at(s0), at(s1)]);
+  });
+  return out;
+}
+
+/** Returns a test "is p within maxM walking metres of any source?" (multi-source Dijkstra, cut off at maxM). */
+export function walkReach(roads: Road[], sources: Vec2[], maxM: number): (p: Vec2) => boolean {
+  const { graph, dist, onSeg, offNet } = spread(roads, sources, maxM);
   return (p: Vec2) => {
     const sn = snap(graph, p);
     if (sn) {

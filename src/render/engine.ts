@@ -68,6 +68,8 @@ export interface WorldRenderer {
   roadSpeeds(): Map<string, number>;
   /** PNG data URL of the current view. */
   snapshot(): string;
+  /** Highlight walkable streets: `near` (5 min) on top of `far` (10 min); null clears. */
+  showWalk(near: [Vec2, Vec2][] | null, far?: [Vec2, Vec2][]): void;
   dispose(): void;
 }
 
@@ -1117,6 +1119,26 @@ export class Engine implements WorldRenderer {
 
   roadSpeeds() {
     return this.sim?.roadSpeed ?? new Map<string, number>();
+  }
+
+  private walkMesh?: THREE.Mesh;
+  showWalk(near: [Vec2, Vec2][] | null, far: [Vec2, Vec2][] = []) {
+    if (this.walkMesh) {
+      this.scene.remove(this.walkMesh);
+      this.walkMesh.geometry.dispose();
+      this.walkMesh = undefined;
+    }
+    if (!near) return;
+    const y = (p: Vec2) => this.deckH(p[0], p[1]) + this.lift + 0.4;
+    const geoms = [
+      ...far.map(([a, b]) => ribbonGeometry([a, b], 7, y, new THREE.Color(0xf2b632))),
+      ...near.map(([a, b]) => ribbonGeometry([a, b], 7.5, (p) => y(p) + 0.05, new THREE.Color(0x2ecc71))),
+    ].filter((g): g is THREE.BufferGeometry => !!g);
+    if (!geoms.length) return;
+    this.walkMesh = new THREE.Mesh(mergeGeometries(geoms)!, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthWrite: false }));
+    this.walkMesh.renderOrder = 5;
+    geoms.forEach((g) => g.dispose());
+    this.scene.add(this.walkMesh);
   }
 
   snapshot() {
