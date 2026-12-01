@@ -49,7 +49,7 @@ This is **Minh Nguyen's** project, built and hosted entirely with **free, open d
    - **Touch:** one finger to orbit, two to pan or zoom.
    - **Keyboard:** `W A S D` to move, `Q`/`E` to turn, `R`/`F` to tilt, `+`/`-` to zoom.
    - The **City · Aerial · District · Street** buttons jump to preset views.
-3. **Click anything** to inspect it: a building, a road, or a moving car or person (then press **Follow**).
+3. **Click anything** to inspect it: a building, a road, or a moving car or person (then press **Follow**). On a building, **Walk area** shows the streets you can reach on foot in 5 and 10 minutes.
 4. **Change the city** with the toolbar on the left, or the number keys:
 
    | Key | Tool | What it does |

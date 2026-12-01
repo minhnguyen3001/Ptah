@@ -23,7 +23,7 @@ const KIND_LABEL: Record<string, string> = {
 export const fmt = (n: number) => (Math.abs(n) >= 10000 ? `${(n / 1000).toFixed(1)}k` : Math.round(n).toLocaleString());
 
 export function Inspector({
-  sel, editable, onEdit, onFocus, onFollow, following, onClose, onLoadDetail,
+  sel, editable, onEdit, onFocus, onFollow, following, onClose, onLoadDetail, onWalk, walking,
 }: {
   sel: Selection;
   editable: boolean;
@@ -33,6 +33,9 @@ export function Inspector({
   following: boolean;
   onClose: () => void;
   onLoadDetail?: (p: Vec2) => void;
+  /** Toggle the 5/10-minute walk area from the selected building. */
+  onWalk?: () => void;
+  walking?: boolean;
 }) {
   return (
     <aside className="panel inspector" aria-label="Inspector">
@@ -54,7 +57,7 @@ export function Inspector({
           </div>
         </>
       )}
-      {sel.type === 'building' && !sel.overview && <BuildingInspector b={sel.building} editable={editable} onEdit={onEdit} onFocus={onFocus} />}
+      {sel.type === 'building' && !sel.overview && <BuildingInspector b={sel.building} editable={editable} onEdit={onEdit} onFocus={onFocus} onWalk={onWalk} walking={walking} />}
       {sel.type === 'road' && (
         <>
           <p className="eyebrow">{sel.road.origin === 'proposed' ? 'Proposed road' : 'Road · OpenStreetMap'}</p>
@@ -94,7 +97,7 @@ export function Inspector({
   );
 }
 
-function BuildingInspector({ b, editable, onEdit, onFocus }: { b: Building; editable: boolean; onEdit: (e: Edit) => void; onFocus: () => void }) {
+function BuildingInspector({ b, editable, onEdit, onFocus, onWalk, walking }: { b: Building; editable: boolean; onEdit: (e: Edit) => void; onFocus: () => void; onWalk?: () => void; walking?: boolean }) {
   const [h, setH] = useState(b.height);
   useEffect(() => setH(b.height), [b.id, b.height]);
   const area = Math.abs(signedArea(b.footprint));
@@ -130,8 +133,12 @@ function BuildingInspector({ b, editable, onEdit, onFocus }: { b: Building; edit
         <dt>Est. jobs</dt><dd>{fmt(cap.jobs)}</dd>
         {b.venue && <><dt>Venue</dt><dd>{b.venue.kind} · {b.venue.estimated ? '~' : ''}{fmt(b.venue.capacity)} seats{b.venue.estimated ? ' (estimated)' : ''}</dd></>}
       </dl>
+      {walking && (
+        <p className="note walk-key"><span className="key near" /> 5-minute walk <span className="key far" /> 10-minute walk · along streets at 80 m/min</p>
+      )}
       <div className="row">
         <button onClick={onFocus}>Orbit 360°</button>
+        {onWalk && <button className={walking ? 'on' : ''} aria-pressed={!!walking} onClick={onWalk} title="Show the streets you can walk to in 5 and 10 minutes">Walk area</button>}
         {editable && (
           <button
             onClick={() => {

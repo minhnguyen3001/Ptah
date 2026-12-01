@@ -17,6 +17,7 @@ import type { Building, Vec2 } from '../geo/types';
 import { centroid } from '../geo/util';
 import { accessJob, cityMetrics, computeAccess, type Access } from './metrics';
 import { offThread } from '../geo/offthread';
+import { walkArea } from '../geo/walk';
 import { Dashboard, fmt, Inspector, SimBar } from './Panels';
 import { SearchBox } from './SearchBox';
 import { Tour, type TourSignals } from './Tour';
@@ -417,6 +418,20 @@ export default function WorldView({ project: initial, onExit, onOpenPlace }: { p
     engine.current?.setContext(ctxTiles, { radius: project.radius, tiles: detailKeys });
   }, [ctxTiles, detailKeys, terrainRef, project.radius, quality, mode]);
 
+  // 5- and 10-minute walk area from the selected building (80 m/min), drawn on the streets
+  const [walkFrom, setWalkFrom] = useState<string | null>(null);
+  const selectedId = selection?.type === 'building' ? selection.building.id : null;
+  useEffect(() => {
+    const b = walkFrom && walkFrom === selectedId && selection?.type === 'building' ? selection.building : null;
+    if (!b || !shown) {
+      engine.current?.showWalk(null);
+      if (walkFrom && walkFrom !== selectedId) setWalkFrom(null);
+      return;
+    }
+    const c = centroid(b.footprint);
+    engine.current?.showWalk(walkArea(shown.roads, c, 400), walkArea(shown.roads, c, 800));
+  }, [walkFrom, selectedId, shown]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const saveImage = () => {
     const url = engine.current?.snapshot();
     if (!url) return;
@@ -629,6 +644,8 @@ export default function WorldView({ project: initial, onExit, onOpenPlace }: { p
             engine.current?.focusSelected();
           }}
           onLoadDetail={loadDetail}
+          walking={selection.type === 'building' && walkFrom === selection.building.id}
+          onWalk={() => selection.type === 'building' && setWalkFrom((w) => (w === selection.building.id ? null : selection.building.id))}
           following={selection.type === 'agent' && following === selection.agent.id}
           onFollow={(id) => {
             setFollowing(id);

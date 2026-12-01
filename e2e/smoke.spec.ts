@@ -435,3 +435,24 @@ test('an event crowd snaps to a nearby mapped venue', async ({ page }) => {
   }
   expect(snapped).toBe(true);
 });
+
+test('walk area from a building shows 5- and 10-minute streets', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('gcs.onboarded.v1', '1'));
+  await page.goto('/');
+  await page.getByRole('button', { name: /Amsterdam/ }).click();
+  await expect(page.locator('.attribution')).toContainText('buildings', { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Hide dashboard' }).click();
+  await page.getByRole('button', { name: 'Aerial' }).click();
+  await page.waitForTimeout(2500);
+  const box = (await page.locator('.viewport canvas').boundingBox())!;
+  let opened = false;
+  for (const [fx, fy] of [[0.5, 0.5], [0.52, 0.47], [0.47, 0.53], [0.55, 0.55], [0.45, 0.45], [0.58, 0.5]]) {
+    await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+    if (await page.getByRole('button', { name: 'Walk area' }).isVisible().catch(() => false)) { opened = true; break; }
+  }
+  expect(opened).toBe(true);
+  await page.getByRole('button', { name: 'Walk area' }).click();
+  await expect(page.locator('.walk-key')).toContainText('10-minute walk');
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: 'test-results/30-walk-area.png' });
+});

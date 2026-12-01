@@ -190,6 +190,27 @@ export class Plan2D implements WorldRenderer {
     return this.sim?.roadSpeed ?? new Map<string, number>();
   }
 
+  private walk: { near: [Vec2, Vec2][]; far: [Vec2, Vec2][] } | null = null;
+  showWalk(near: [Vec2, Vec2][] | null, far: [Vec2, Vec2][] = []) {
+    this.walk = near ? { near, far } : null;
+  }
+
+  private drawWalk(px: number) {
+    if (!this.walk) return;
+    const ctx = this.ctx;
+    ctx.lineCap = 'round';
+    for (const [list, color, w] of [[this.walk.far, 'rgba(242,182,50,0.85)', 7], [this.walk.near, 'rgba(46,204,113,0.9)', 7.5]] as const) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(w, 3 * px);
+      ctx.beginPath();
+      for (const [a, b] of list) {
+        ctx.moveTo(a[0], a[1]);
+        ctx.lineTo(b[0], b[1]);
+      }
+      ctx.stroke();
+    }
+  }
+
   snapshot() {
     return this.canvas.toDataURL('image/png');
   }
@@ -451,6 +472,7 @@ export class Plan2D implements WorldRenderer {
           ctx.fill();
         }
       }
+      this.drawWalk(px);
       this.drawSelection(px);
       if (this.layers.agents && this.sim) this.drawAgents(px);
       const d = this.tools.draft;

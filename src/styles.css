@@ -289,3 +289,6 @@ select.scenario { max-width: 150px; }
 .notes ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
 .notes li { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; font-size: 12.5px; background: rgba(255, 209, 102, 0.08); border-left: 3px solid #ffd166; border-radius: 8px; padding: 6px 8px; }
 .lines .headway { font-size: 11.5px; padding: 3px 4px; max-width: 108px; }
+.walk-key .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 3px 0 6px; vertical-align: -1px; }
+.walk-key .key.near { background: #2ecc71; }
+.walk-key .key.far { background: #f2b632; }
