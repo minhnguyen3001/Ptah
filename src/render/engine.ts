@@ -704,32 +704,36 @@ export class Engine implements WorldRenderer {
     this.buildDecks(w);
 
     // terrain doesn't depend on the loaded radius, so streamed tiles don't rebuild (and re-normal) the whole ground
-    const ground = this.layer('ground', t ? [t, q] : [t, r, q]);
-    if (ground) {
-      if (t) {
-        // Terrain mesh from the DEM grid, lighter inside the loaded data radius.
-        // ground resolution follows quality (the heightfield itself is finer; vertices sample it)
-        const seg = Math.min(t.n - 1, { low: 110, medium: 180, high: 300 }[q]);
-        const g = new THREE.PlaneGeometry(2 * t.extent, 2 * t.extent, seg, seg).rotateX(-Math.PI / 2);
-        const pos = g.attributes.position;
-        for (let i = 0; i < pos.count; i++) pos.setY(i, this.h(pos.getX(i), -pos.getZ(i)));
-        g.computeVertexNormals();
-        this.ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xe0dacd, roughness: 1 }));
-        this.ground.receiveShadow = shadows;
-        const skirt = new THREE.Mesh(new THREE.PlaneGeometry(r * 14, r * 14).rotateX(-Math.PI / 2).translate(0, t.min - 2, 0), new THREE.MeshStandardMaterial({ color: 0xc9c2b1, roughness: 1 }));
-        skirt.userData.ground = true;
-        ground.add(this.ground, skirt);
-      } else {
-        this.ground = new THREE.Mesh(new THREE.PlaneGeometry(r * 14, r * 14).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xcdc6b6, roughness: 1 }));
-        this.ground.receiveShadow = shadows;
-        const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 96).rotateX(-Math.PI / 2).translate(0, 0.02, 0), new THREE.MeshStandardMaterial({ color: 0xe6e0d3, roughness: 1 }));
-        disc.receiveShadow = shadows;
-        disc.userData.ground = true;
-        const ring = new THREE.Mesh(new THREE.RingGeometry(r - 2, r, 128).rotateX(-Math.PI / 2).translate(0, 0.05, 0), new THREE.MeshBasicMaterial({ color: 0x3a7bd5, transparent: true, opacity: 0.35 }));
-        ground.add(this.ground, disc, ring);
+    // the terrain mesh rebuild (with normals) runs in the work queue too, so new terrain never stalls a frame
+    this.defer('ground', () => {
+      const ground = this.layer('ground', t ? [t, q] : [t, r, q]);
+      if (ground) {
+        if (t) {
+          // Terrain mesh from the DEM grid, lighter inside the loaded data radius.
+          // ground resolution follows quality (the heightfield itself is finer; vertices sample it)
+          const seg = Math.min(t.n - 1, { low: 110, medium: 180, high: 300 }[q]);
+          const g = new THREE.PlaneGeometry(2 * t.extent, 2 * t.extent, seg, seg).rotateX(-Math.PI / 2);
+          const pos = g.attributes.position;
+          for (let i = 0; i < pos.count; i++) pos.setY(i, this.h(pos.getX(i), -pos.getZ(i)));
+          g.computeVertexNormals();
+          this.ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xe0dacd, roughness: 1 }));
+          this.ground.receiveShadow = shadows;
+          const skirt = new THREE.Mesh(new THREE.PlaneGeometry(r * 14, r * 14).rotateX(-Math.PI / 2).translate(0, t.min - 2, 0), new THREE.MeshStandardMaterial({ color: 0xc9c2b1, roughness: 1 }));
+          skirt.userData.ground = true;
+          ground.add(this.ground, skirt);
+        } else {
+          this.ground = new THREE.Mesh(new THREE.PlaneGeometry(r * 14, r * 14).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xcdc6b6, roughness: 1 }));
+          this.ground.receiveShadow = shadows;
+          const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 96).rotateX(-Math.PI / 2).translate(0, 0.02, 0), new THREE.MeshStandardMaterial({ color: 0xe6e0d3, roughness: 1 }));
+          disc.receiveShadow = shadows;
+          disc.userData.ground = true;
+          const ring = new THREE.Mesh(new THREE.RingGeometry(r - 2, r, 128).rotateX(-Math.PI / 2).translate(0, 0.05, 0), new THREE.MeshBasicMaterial({ color: 0x3a7bd5, transparent: true, opacity: 0.35 }));
+          ground.add(this.ground, disc, ring);
+        }
+        this.ground.userData.ground = true;
       }
-      this.ground.userData.ground = true;
-    }
+      this.refreshGroundMats();
+    });
     {
       // shadows cover the area around the camera (the sun follows the target), not the whole city
       const sr = Math.min(r * 1.1, 950);
