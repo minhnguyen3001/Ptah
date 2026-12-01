@@ -1,6 +1,5 @@
 import type { Vec2, WorldData } from '../geo/types';
-import { centroid, makeNear } from '../geo/util';
-import { buildingCapacity, type SimStats } from '../sim/simulation';
+import type { SimStats } from '../sim/simulation';
 import type { CityMetrics } from './metrics';
 
 export interface Insight {
@@ -12,56 +11,30 @@ export interface Insight {
   at?: Vec2;
 }
 
-/** Group points onto a coarse grid and return the heaviest cell centre. */
-function hotspot(points: { p: Vec2; w: number }[], cell = 250): { p: Vec2; w: number } | null {
-  const cells = new Map<string, { x: number; y: number; w: number }>();
-  for (const { p, w } of points) {
-    const k = `${Math.floor(p[0] / cell)},${Math.floor(p[1] / cell)}`;
-    const c = cells.get(k) ?? { x: 0, y: 0, w: 0 };
-    c.x += p[0] * w;
-    c.y += p[1] * w;
-    c.w += w;
-    cells.set(k, c);
-  }
-  let best: { p: Vec2; w: number } | null = null;
-  for (const c of cells.values()) if (!best || c.w > best.w) best = { p: [c.x / c.w, c.y / c.w], w: c.w };
-  return best;
-}
-
 /**
  * A rule-based planning advisor: free, offline and explainable. It reads the scenario and live
  * simulation and points at concrete problems. (An optional LLM could rephrase these later.)
  */
 export function advise(w: WorldData, m: CityMetrics, o: CityMetrics, stats: SimStats | null, roadSpeed: Map<string, number>): Insight[] {
   const out: Insight[] = [];
-  const stops: Vec2[] = (w.transitLines ?? []).flatMap((l) => l.stops);
-  for (const r of w.rails) if (r.kind !== 'tram') for (let i = 0; i < r.points.length; i += 4) stops.push(r.points[i]);
-  const parks: Vec2[] = w.areas.filter((a) => a.kind === 'park').flatMap((a) => a.polygon);
-  const nearStop = makeNear(stops, 400);
-  const nearPark = makeNear(parks, 300);
-
-  const homes = w.buildings
-    .map((b) => ({ p: centroid(b.footprint), w: buildingCapacity(b).residents }))
-    .filter((h) => h.w > 0);
-
   if (m.transitAccess < 0.6) {
-    const far = hotspot(homes.filter((h) => !nearStop(h.p)));
+    const far = m.transitGap;
     if (far) {
       out.push({
         id: 'transit-gap', severity: m.transitAccess < 0.35 ? 'high' : 'medium',
         title: `${Math.round((1 - m.transitAccess) * 100)}% of residents are far from transit`,
-        detail: `About ${Math.round(far.w).toLocaleString()} people live around this spot with no stop within 400 m. A bus line (Transit tool) through here would reach them.`,
+        detail: `About ${Math.round(far.w).toLocaleString()} people live around this spot with no station or stop within a 400 m walk. A bus line (Transit tool) through here would reach them.`,
         at: far.p,
       });
     }
   }
   if (m.parkAccess < 0.5) {
-    const far = hotspot(homes.filter((h) => !nearPark(h.p)));
+    const far = m.parkGap;
     if (far) {
       out.push({
         id: 'park-gap', severity: 'medium',
         title: 'A park desert',
-        detail: `Residents here are more than 300 m from green space. Zoning a small park nearby (Zone tool → Park) would help ~${Math.round(far.w).toLocaleString()} people.`,
+        detail: `Residents here are more than a 300 m walk from green space. Zoning a small park nearby (Zone tool → Park) would help ~${Math.round(far.w).toLocaleString()} people.`,
         at: far.p,
       });
     }

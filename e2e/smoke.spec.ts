@@ -388,11 +388,13 @@ test('city-ring buildings can be inspected and their detail loaded on request', 
   await expect(page.locator('.attribution')).not.toContainText('building scene', { timeout: 120_000 });
   const box = (await page.locator('.viewport canvas').boundingBox())!;
   let found = false;
-  // probe points on the outer part of the city (west/south-west, away from the lake)
-  for (const [fx, fy] of [[0.25, 0.55], [0.3, 0.65], [0.2, 0.45], [0.35, 0.75], [0.28, 0.6], [0.22, 0.7], [0.32, 0.5]]) {
-    await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
-    if (await page.locator('.inspector').getByText('overview data').first().isVisible().catch(() => false)) { found = true; break; }
-  }
+  // probe the outer city, west of the lake, from the screen edge inwards: how far the detailed zone reaches
+  // depends on how many pre-built tiles a city has, so fixed points broke as tiles were added
+  outer: for (const fx of [0.12, 0.17, 0.22, 0.27, 0.32])
+    for (const fy of [0.35, 0.45, 0.55, 0.65, 0.75]) {
+      await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+      if (await page.locator('.inspector').getByText('overview data').first().isVisible().catch(() => false)) { found = true; break outer; }
+    }
   await page.screenshot({ path: 'test-results/28-ring-inspect.png' });
   expect(found).toBe(true);
   await page.getByRole('button', { name: 'Load detail here' }).click();

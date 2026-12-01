@@ -46,14 +46,39 @@ export class SimClient {
           this.dispose();
           this.startInline(plain, region, maxAgents, seed, this.time);
         };
-        this.post({ t: 'init', world: plain, region, maxAgents, seed, time });
         this.inflight = true;
+        void this.sendWorld(plain, region, maxAgents, seed);
         return;
       } catch {
         this.worker = null;
       }
     }
     this.startInline(plain, region, maxAgents, seed, time);
+  }
+
+  /**
+   * Copying a dense city to the worker in one message took 50–100 ms on the main thread. Send it as JSON slices of
+   * about 4 ms each, yielding between them, then start the simulation with the clock as it is by then.
+   */
+  private async sendWorld(world: WorldData, region: RegionProfile, maxAgents: number, seed: number) {
+    const big = ['buildings', 'roads', 'areas', 'rails'] as const;
+    const rest: Record<string, unknown> = { ...world, trees: undefined };
+    for (const k of big) rest[k] = [];
+    this.post({ t: 'part', key: '', json: JSON.stringify(rest) });
+    for (const k of big) {
+      const list = world[k] as unknown[];
+      let i = 0;
+      while (i < list.length) {
+        const t0 = performance.now();
+        let j = i;
+        while (j < list.length && performance.now() - t0 < 4) j = Math.min(list.length, j + 200);
+        this.post({ t: 'part', key: k, json: JSON.stringify(list.slice(i, j)) });
+        i = j;
+        await new Promise((r) => setTimeout(r, 0));
+        if (!this.worker) return; // disposed meanwhile
+      }
+    }
+    this.post({ t: 'init', world: null, region, maxAgents, seed, time: this.time });
   }
 
   private startInline(world: WorldData, region: RegionProfile, maxAgents: number, seed: number, time: number) {

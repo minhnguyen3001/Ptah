@@ -14,6 +14,8 @@ export interface CityMetrics {
   estimatedHeights: number; // share 0..1
   transitAccess: number; // share of residents within a 400 m walk of a station or drawn transit stop
   parkAccess: number; // share of residents within a 300 m walk of a park
+  transitGap: { p: Vec2; w: number } | null; // biggest cluster of residents without walkable transit
+  parkGap: { p: Vec2; w: number } | null;
 }
 
 
@@ -32,17 +34,44 @@ function figures(b: Building) {
 export interface Access {
   transit: number;
   park: number;
+  /** Where the most residents without access live (for the advisor). */
+  transitGap: { p: Vec2; w: number } | null;
+  parkGap: { p: Vec2; w: number } | null;
 }
+
+/** Group points onto a coarse grid and return the heaviest cell centre. */
+function hotspot(points: { p: Vec2; w: number }[], cell = 250): { p: Vec2; w: number } | null {
+  const cells = new Map<string, { x: number; y: number; w: number }>();
+  for (const { p, w } of points) {
+    const k = `${Math.floor(p[0] / cell)},${Math.floor(p[1] / cell)}`;
+    const c = cells.get(k) ?? { x: 0, y: 0, w: 0 };
+    c.x += p[0] * w;
+    c.y += p[1] * w;
+    c.w += w;
+    cells.set(k, c);
+  }
+  let best: { p: Vec2; w: number } | null = null;
+  for (const c of cells.values()) if (!best || c.w > best.w) best = { p: [c.x / c.w, c.y / c.w], w: c.w };
+  return best;
+}
+
 
 /** Everything the walk-access calculation needs, in a compact form that's cheap to send to a worker. */
 export interface AccessJob {
   homes: Float64Array; // x, y, residents per residential building
-  roads: Pick<Road, 'id' | 'nodes' | 'points' | 'kind' | 'tunnel'>[];
+  /** The street list is the costly part to copy; the worker keeps recent ones by key, so it's sent only once. */
+  roadsKey: number;
+  roads?: AccessRoads;
   stops: Vec2[];
   parks: Vec2[];
 }
 
-export function accessJob(w: WorldData): AccessJob {
+export type AccessRoads = Pick<Road, 'id' | 'nodes' | 'points' | 'kind' | 'tunnel'>[];
+const roadKeys = new WeakMap<Road[], number>();
+let nextRoadKey = 1;
+export const slimRoads = (roads: Road[]): AccessRoads => roads.map((r) => ({ id: r.id, nodes: r.nodes, points: r.points, kind: r.kind, tunnel: r.tunnel }));
+
+export function accessJob(w: WorldData, withRoads = true): AccessJob {
   const homes: number[] = [];
   for (const b of w.buildings) {
     const f = figures(b);
@@ -59,25 +88,37 @@ export function accessJob(w: WorldData): AccessJob {
     let last: Vec2 | null = null;
     for (const p of a.polygon) if (!last || Math.hypot(p[0] - last[0], p[1] - last[1]) > 40) parks.push((last = p));
   }
-  return { homes: new Float64Array(homes), roads: w.roads.map((r) => ({ id: r.id, nodes: r.nodes, points: r.points, kind: r.kind, tunnel: r.tunnel })), stops, parks };
+  let roadsKey = roadKeys.get(w.roads);
+  if (!roadsKey) roadKeys.set(w.roads, (roadsKey = nextRoadKey++));
+  return { homes: new Float64Array(homes), roadsKey, roads: withRoads ? slimRoads(w.roads) : undefined, stops, parks };
 }
 
 /** Share of residents within a 400 m walk of transit and a 300 m walk of a park, along the street network. */
+const roadCache = new Map<number, AccessRoads>(); // in the worker: recent street lists by key
 export function computeAccess(job: AccessJob): Access {
-  const roads = job.roads as Road[];
+  if (job.roads) {
+    roadCache.set(job.roadsKey, job.roads);
+    if (roadCache.size > 6) roadCache.delete(roadCache.keys().next().value!);
+  }
+  const roads = roadCache.get(job.roadsKey) as Road[] | undefined;
+  if (!roads) throw new Error('street list not cached in this worker');
   const nearStop = walkReach(roads, job.stops, 400);
   const nearPark = walkReach(roads, job.parks, 300);
   let res = 0;
   let t = 0;
   let p = 0;
   const h = job.homes;
+  const noStop: { p: Vec2; w: number }[] = [];
+  const noPark: { p: Vec2; w: number }[] = [];
   for (let i = 0; i < h.length; i += 3) {
     const c: Vec2 = [h[i], h[i + 1]];
     res += h[i + 2];
     if (nearStop(c)) t += h[i + 2];
+    else noStop.push({ p: c, w: h[i + 2] });
     if (nearPark(c)) p += h[i + 2];
+    else noPark.push({ p: c, w: h[i + 2] });
   }
-  return { transit: res ? t / res : 0, park: res ? p / res : 0 };
+  return { transit: res ? t / res : 0, park: res ? p / res : 0, transitGap: hotspot(noStop), parkGap: hotspot(noPark) };
 }
 
 /**
@@ -117,6 +158,8 @@ export function cityMetrics(w: WorldData, access?: Access | null): CityMetrics {
     estimatedHeights: w.buildings.length ? est / w.buildings.length : 0,
     transitAccess: access ? access.transit : NaN,
     parkAccess: access ? access.park : NaN,
+    transitGap: access?.transitGap ?? null,
+    parkGap: access?.parkGap ?? null,
   };
 }
 
