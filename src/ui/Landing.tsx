@@ -3,6 +3,7 @@ import { FEATURED } from '../geo/geocode';
 import type { Place } from '../geo/types';
 import { deleteProject, listProjects, type Project } from '../project/store';
 import { SearchBox } from './SearchBox';
+import { Logo } from './Logo';
 
 export function Landing({ onOpenPlace, onOpenProject, notice }: { onOpenPlace: (p: Place) => void; onOpenProject: (p: Project) => void; notice?: string | null }) {
   const [projects, setProjects] = useState(listProjects);
@@ -11,7 +12,7 @@ export function Landing({ onOpenPlace, onOpenProject, notice }: { onOpenPlace: (
     <div className="landing">
       <div className="landing-bg" aria-hidden />
       <header className="landing-top">
-        <div className="brand"><span className="logo" />Ptah</div>
+        <div className="brand"><Logo size={28} />Ptah</div>
         <span className="pill">Early preview</span>
       </header>
       <main className="hero">
@@ -65,8 +66,32 @@ export function Landing({ onOpenPlace, onOpenProject, notice }: { onOpenPlace: (
         )}
       </main>
       <footer className="landing-foot">
-        Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>.
-        People and vehicles are synthetic simulations, not real individuals.
+        <div className="foot-grid">
+          <div className="foot-brand">
+            <div className="brand"><Logo size={26} />Ptah</div>
+            <p>A real-world city simulator: explore, redesign and test a city's streets, buildings and transit in your browser.</p>
+            <p className="credit">
+              Developed by <strong>Minh Nguyen</strong> with the assistance of{' '}
+              <a href="https://www.anthropic.com/claude-code" target="_blank" rel="noreferrer">Claude Code</a>.
+            </p>
+          </div>
+          <nav className="foot-col" aria-label="Project">
+            <h3>Project</h3>
+            <a href="https://github.com/minhnguyen3001/Ptah" target="_blank" rel="noreferrer">Source code on GitHub</a>
+            <a href="https://github.com/minhnguyen3001/Ptah#how-to-play-2-minute-guide" target="_blank" rel="noreferrer">How to play</a>
+            <a href="https://github.com/minhnguyen3001/Ptah/issues" target="_blank" rel="noreferrer">Report a problem</a>
+          </nav>
+          <div className="foot-col">
+            <h3>Data</h3>
+            <span>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></span>
+            <span>City ring: <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> © OpenMapTiles</span>
+            <span>Terrain: <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noreferrer">AWS Terrain Tiles</a></span>
+          </div>
+        </div>
+        <div className="foot-base">
+          <span>© {new Date().getFullYear()} Minh Nguyen · BSD 3-Clause license</span>
+          <span>People and vehicles are synthetic simulations, not real individuals. Results are illustrative, not forecasts.</span>
+        </div>
       </footer>
     </div>
   );
