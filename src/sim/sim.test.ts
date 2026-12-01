@@ -5,7 +5,7 @@ import { parseCoordinates } from '../geo/geocode';
 import { applyEdits, pushEdit, redo, undo, type History } from '../project/edits';
 import { RoadGraph } from './graph';
 import { profileFor } from './region';
-import { demandAt, Simulation } from './simulation';
+import { demandAt, Simulation, simSignature } from './simulation';
 import type { LatLon } from '../geo/types';
 
 const C: LatLon = { lat: 41.88, lon: -87.63 };
@@ -226,6 +226,16 @@ describe('simulation', () => {
     expect(metro.vehicles).toBeGreaterThanOrEqual(2);
     expect(bus.boardings + metro.boardings).toBeGreaterThan(5);
     expect(sim.trainCars().some((c) => c.color === 0x8e44ad)).toBe(true);
+  });
+
+  it('restarts for edits that change trips, not for notes', () => {
+    const base = gridFixture();
+    const sig = (w: typeof base) => simSignature(w, 'us');
+    const b = base.buildings[0];
+    expect(sig(applyEdits(base, [{ kind: 'setHeight', id: b.id, height: b.height + 30 }]))).not.toBe(sig(base));
+    expect(sig(applyEdits(base, [{ kind: 'setUse', id: b.id, use: b.use === 'office' ? 'residential' : 'office' }]))).not.toBe(sig(base));
+    expect(sig(applyEdits(base, [{ kind: 'demolish', id: b.id }]))).not.toBe(sig(base));
+    expect(sig(applyEdits(base, [{ kind: 'addNote', note: { id: 'n', p: [0, 0], text: 'hi' } }]))).toBe(sig(base));
   });
 
   it('runs a line at the chosen headway and keeps trains apart', () => {

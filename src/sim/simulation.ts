@@ -257,6 +257,16 @@ export function vehiclesFor(oneWaySeconds: number, headwayMin: number): number {
   return Math.max(1, Math.min(30, Math.ceil(oneWaySeconds / (headwayMin * 60))));
 }
 
+/**
+ * Everything the simulation is built from: the network, transit, stations and the buildings that generate trips.
+ * When it changes (an edit or streamed tiles), the simulation restarts; notes and view changes don't count.
+ */
+export function simSignature(world: WorldData, regionId: string): string {
+  return world.roads.map((r) => `${r.id}:${r.kind}:${r.lanes}:${+r.oneway}:${r.maxspeedKmh}:${+!!r.bikeLane}`).join('|')
+    + regionId + JSON.stringify(world.transitLines ?? []) + (world.stations?.length ?? 0)
+    + world.buildings.map((b) => `${b.id}:${Math.round(b.height)}:${b.use}`).join('|');
+}
+
 export function demandAt(hour: number, day: DayType = 'weekday'): number {
   const g = (mu: number, w: number) => Math.exp(-((hour - mu) ** 2) / (2 * w * w));
   if (day === 'weekend') return Math.min(1, (hour < 6 ? 0.07 : 0.1) + 0.68 * g(14.5, 3.2) + 0.15 * g(21, 1.5));

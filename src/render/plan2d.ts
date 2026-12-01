@@ -5,7 +5,7 @@ import { hash01, pointInPolygon } from '../geo/util';
 import { SimClient } from '../sim/client';
 import { roadWidth } from '../sim/graph';
 import type { RegionProfile } from '../sim/region';
-import { signalPhase, type CityEvent, type SimParams, type Weather } from '../sim/simulation';
+import { simSignature, signalPhase, type CityEvent, type SimParams, type Weather } from '../sim/simulation';
 import { inDetail, ringBuilding, trafficColor, type CameraMode, type DetailZone, type EngineCallbacks, type Layers, type WorldRenderer } from './engine';
 import type { ContextTile } from '../geo/vectortiles';
 import { CONTEXT_RADIUS } from '../geo/vectortiles';
@@ -103,7 +103,7 @@ export class Plan2D implements WorldRenderer {
   setWorld(world: WorldData, region: RegionProfile) {
     const first = !this.world;
     this.world = world;
-    const sig = world.roads.map((r) => `${r.id}:${r.kind}:${r.lanes}:${+r.oneway}:${r.maxspeedKmh}:${+!!r.bikeLane}`).join('|') + region.id + JSON.stringify(world.transitLines ?? []) + (world.stations?.length ?? 0);
+    const sig = simSignature(world, region.id);
     if (!this.sim || region !== this.region) this.startSim(world, region, 1);
     else if (sig !== this.roadSig) {
       clearTimeout(this.simRestart);
