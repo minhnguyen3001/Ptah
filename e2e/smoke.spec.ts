@@ -166,7 +166,8 @@ test('draw a metro line and see riders', async ({ page }) => {
   const box = (await page.locator('.viewport canvas').boundingBox())!;
   for (const [fx, fy] of [[0.3, 0.35], [0.45, 0.5], [0.55, 0.55], [0.7, 0.68]]) await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
   await page.getByRole('button', { name: 'Finish line' }).click();
-  await expect(page.locator('.lines')).toContainText('Metro A');
+  // the line appears once the simulation restarts with it (2 s debounce, then the world is handed over)
+  await expect(page.locator('.lines')).toContainText('Metro A', { timeout: 20_000 });
   // run it more often: more trains on the line
   const metroRow = page.locator('.lines li').filter({ hasText: 'Metro A' });
   const count = async () => Number((await metroRow.locator('small').first().innerText()).match(/(\d+) vehicle/)?.[1] ?? 0);
@@ -390,11 +391,20 @@ test('city-ring buildings can be inspected and their detail loaded on request', 
   let found = false;
   // probe the outer city, west of the lake, from the screen edge inwards: how far the detailed zone reaches
   // depends on how many pre-built tiles a city has, so fixed points broke as tiles were added
-  outer: for (const fx of [0.12, 0.17, 0.22, 0.27, 0.32])
-    for (const fy of [0.35, 0.45, 0.55, 0.65, 0.75]) {
-      await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
-      if (await page.locator('.inspector').getByText('overview data').first().isVisible().catch(() => false)) { found = true; break outer; }
+  // (on a loaded software renderer the fly-out to the City view can take many seconds, so keep probing a while)
+  outer: for (let round = 0; round < 4; round++) {
+    if (round) {
+      // a click grabs the camera and stops a fly-out still in progress, so fly out again and let it finish
+      await page.getByRole('button', { name: 'City', exact: true }).click();
+      await page.waitForTimeout(6000);
     }
+    for (const fx of [0.12, 0.17, 0.22, 0.27, 0.32])
+      for (const fy of [0.35, 0.45, 0.55, 0.65, 0.75]) {
+        await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+        if (await page.locator('.inspector').getByText('overview data').first().isVisible().catch(() => false)) { found = true; break outer; }
+      }
+    await page.keyboard.press('Escape');
+  }
   await page.screenshot({ path: 'test-results/28-ring-inspect.png' });
   expect(found).toBe(true);
   await page.getByRole('button', { name: 'Load detail here' }).click();
