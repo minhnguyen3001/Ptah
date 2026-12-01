@@ -11,10 +11,29 @@ export { ESTIMATED_TINT, PROPOSED_COLOR, USE_COLORS };
 
 export interface BuildingStyle {
   highlightEstimated: boolean;
+  /** Country code: homes take on a local wall material (brick, stucco, render). */
+  region?: string;
 }
+
+// Typical wall materials by country, blended into homes only, so the land-use colours stay readable.
+const FACADES: Record<string, number[]> = {
+  nl: [0x9a5a3c, 0x7d4a36, 0xb07a55, 0x6e4535], // brick
+  gb: [0x9b5b45, 0xb59a7a, 0x8a5240, 0xc9b79a], // brick and stone
+  be: [0x9a5a3c, 0xb07a55, 0xc9b79a],
+  de: [0xd9d2c3, 0xc9b79a, 0x9b5b45],
+  vn: [0xe8d9a8, 0xe9c9b5, 0xd9e2d0, 0xf0efe6], // pastel stucco
+  th: [0xe8d9a8, 0xf0efe6, 0xd9e2d0],
+  jp: [0xd8d6d0, 0xc9c6bd, 0xe5e2da], // light render and tile
+  hk: [0xd5d2cb, 0xc0c6c8, 0xe0ddd5],
+  it: [0xd9a066, 0xe3b87a, 0xc98a5a], // ochre plaster
+  es: [0xeee6d6, 0xe3c9a0, 0xf2efe8],
+  us: [0xb9a78f, 0x9b5b45, 0xd6cfc2], // siding, brick, render
+};
 
 export function buildingColor(b: Building, style: BuildingStyle): THREE.Color {
   const c = new THREE.Color(b.origin === 'proposed' ? PROPOSED_COLOR : USE_COLORS[b.use]);
+  const local = style.region ? FACADES[style.region] : undefined;
+  if (local && b.origin !== 'proposed' && (b.use === 'residential' || b.use === 'unknown')) c.lerp(new THREE.Color(local[Math.floor(hash01(b.id + 'f') * local.length)]), 0.4);
   const j = hash01(b.id) * 0.12 - 0.06;
   c.offsetHSL(0, 0, j);
   if (style.highlightEstimated && b.heightSource === 'estimated') c.lerp(new THREE.Color(ESTIMATED_TINT), 0.55);

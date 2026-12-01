@@ -935,8 +935,8 @@ export class Engine implements WorldRenderer {
     const notes = this.layer('notes', [t, ...(w.notes ?? [])]);
     if (notes) for (const n of w.notes ?? []) notes.add(noteMarker(n.text, v3(n.p, this.hp(n.p))));
 
-    const style: BuildingStyle = { highlightEstimated: this.layers.estimated };
-    this.syncChunks(this.buildingChunks, w.buildings, (b) => this.chunkKey(b.footprint[0]), [t, q, this.layers.estimated], (list) => {
+    const style: BuildingStyle = { highlightEstimated: this.layers.estimated, region: this.region?.id };
+    this.syncChunks(this.buildingChunks, w.buildings, (b) => this.chunkKey(b.footprint[0]), [t, q, this.layers.estimated, this.region?.id], (list) => {
       const pick = new PickMesh(list.map((b) => ({ id: b.id, geom: buildingGeometry(b, buildingColor(b, style), this.base(b)) })), this.buildingMat);
       // rooftop plant on large flat roofs (cheap instanced boxes, deterministic placement)
       const units: THREE.Matrix4[] = [];
@@ -1365,7 +1365,7 @@ export class Engine implements WorldRenderer {
         for (const p of b.ring) base = Math.min(base, this.hp(p));
         this.ringInfo.set(fake.id, { b: fake, base });
         ids.push(fake.id);
-        items.push({ id: fake.id, geom: buildingGeometry(fake, buildingColor(fake, { highlightEstimated: false }), base) });
+        items.push({ id: fake.id, geom: buildingGeometry(fake, buildingColor(fake, { highlightEstimated: false, region: this.region?.id }), base) });
       }
       // High uses the lit-window facade shader; Low/Medium a flat material (far cheaper per pixel)
       if (items.length) {
