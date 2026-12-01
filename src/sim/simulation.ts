@@ -37,6 +37,9 @@ export interface Agent {
   pickupAt?: number; // taxi: path index where the passenger is picked up
   realPurpose?: Purpose;
   parked?: boolean; // parking search already done
+  lane?: number; // current lane (kept across edges, clamped to each edge's lane count)
+  laneT?: number; // seconds since the last lane change
+  offS?: number; // smoothed lateral offset, so lane changes glide instead of jump
 }
 
 interface Site {
@@ -265,6 +268,12 @@ export function simSignature(world: WorldData, regionId: string): string {
   return world.roads.map((r) => `${r.id}:${r.kind}:${r.lanes}:${+r.oneway}:${r.maxspeedKmh}:${+!!r.bikeLane}`).join('|')
     + regionId + JSON.stringify(world.transitLines ?? []) + (world.stations?.length ?? 0)
     + world.buildings.map((b) => `${b.id}:${Math.round(b.height)}:${b.use}`).join('|');
+}
+
+/** A vehicle's lane on an edge with `lanes` lanes: its current lane if set, else a stable pick by id. */
+export function laneOf(a: Pick<Agent, 'id' | 'lane'>, lanes: number): number {
+  const nl = Math.max(1, Math.min(8, lanes));
+  return Math.min(nl - 1, a.lane ?? a.id % nl);
 }
 
 export function demandAt(hour: number, day: DayType = 'weekday'): number {
@@ -928,7 +937,7 @@ export class Simulation {
       this.tick(h);
       left -= h;
     }
-    this.updatePositions();
+    this.updatePositions(dt);
   }
 
   private tick(dt: number) {
@@ -952,11 +961,12 @@ export class Simulation {
       if (!isVehicle(a.kind) || a.done) continue;
       const ei = a.path[a.pi];
       const e = g.edges[ei];
-      const key = ei * 8 + (a.id % Math.max(1, Math.min(8, e.lanes)));
+      const key = ei * 8 + laneOf(a, e.lanes);
       (lanes.get(key) ?? lanes.set(key, []).get(key)!).push(a);
       tail.set(ei, Math.min(tail.get(ei) ?? Infinity, a.s - a.len));
     }
     for (const list of lanes.values()) list.sort((x, y) => y.s - x.s);
+    this.changeLanes(lanes, dt);
 
     for (const list of lanes.values()) {
       for (let k = 0; k < list.length; k++) {
@@ -993,6 +1003,55 @@ export class Simulation {
     for (const t of this.metros) this.moveMetro(t, dt);
 
     if (this.agents.some((a) => a.done)) this.agents = this.agents.filter((a) => !a.done);
+  }
+
+  /**
+   * Stuck behind a slow or stopped leader? Move one lane over when that lane has clearly more room ahead and a
+   * safe gap behind. A cooldown stops weaving, and nobody changes lane in the last 25 m before a junction.
+   */
+  laneChanges = 0;
+  private changeLanes(lanes: Map<number, Agent[]>, dt: number) {
+    const g = this.graph;
+    const moves: [Agent, number, number][] = []; // agent, from key, to key
+    for (const [key, list] of lanes) {
+      const ei = Math.floor(key / 8);
+      const e = g.edges[ei];
+      const nl = Math.max(1, Math.min(8, e.lanes));
+      for (let k = 0; k < list.length; k++) {
+        const a = list[k];
+        a.laneT = (a.laneT ?? 99) + dt;
+        if (nl < 2 || k === 0 || a.laneT < 4 || e.len - a.s < 25 || a.kind === 'bus') continue;
+        const l = list[k - 1];
+        const gap = l.s - l.len - a.s;
+        if (gap > 14 || l.v > a.vmax * e.speed * 0.6) continue; // not held up
+        const cur = key % 8;
+        for (const to of [cur + 1, cur - 1]) {
+          if (to < 0 || to >= nl) continue;
+          const other = lanes.get(ei * 8 + to) ?? [];
+          let ahead = Infinity;
+          let behind = Infinity;
+          for (const o of other) {
+            if (o.s >= a.s) ahead = Math.min(ahead, o.s - o.len - a.s);
+            else behind = Math.min(behind, a.s - a.len - o.s);
+          }
+          if (ahead > gap + 10 && ahead > 12 && behind > 8) {
+            moves.push([a, key, ei * 8 + to]);
+            a.lane = to;
+            a.laneT = 0;
+            break;
+          }
+        }
+      }
+    }
+    for (const [a, from, to] of moves) {
+      const src = lanes.get(from)!;
+      src.splice(src.indexOf(a), 1);
+      const dst = lanes.get(to) ?? lanes.set(to, []).get(to)!;
+      let i = 0;
+      while (i < dst.length && dst[i].s > a.s) i++;
+      dst.splice(i, 0, a);
+      this.laneChanges++;
+    }
   }
 
   private moveVehicle(a: Agent, leaderGap: number, tail: Map<number, number>, dt: number) {
@@ -1239,7 +1298,7 @@ export class Simulation {
 
   // ---------- outputs ----------
 
-  private updatePositions() {
+  private updatePositions(moved = 0.25) {
     const g = this.graph;
     const sideSign = this.region.driveSide === 'right' ? 1 : -1;
     for (const a of this.agents) {
@@ -1251,10 +1310,14 @@ export class Simulation {
       if (a.kind === 'pedestrian') off = e.kind === 'footway' || e.kind === 'cycleway' ? a.side * 0.6 : a.side * (e.halfWidth + 1.4);
       else if (a.kind === 'bicycle') off = e.kind === 'footway' || e.kind === 'cycleway' ? 0.4 * sideSign : sideSign * Math.max(0.6, e.halfWidth - 0.7);
       else {
-        const lane = a.id % Math.max(1, Math.min(8, e.lanes));
+        const lane = laneOf(a, e.lanes);
         off = e.oneway ? e.halfWidth - (lane + 0.5) * LANE_WIDTH : (lane + 0.5) * LANE_WIDTH;
         if (a.kind === 'motorcycle') off += ((a.id % 5) - 2) * 0.45;
         off = sideSign * Math.min(off, e.halfWidth);
+        // glide across at ~2.5 m/s rather than jumping lanes
+        const d = off - (a.offS ?? off);
+        a.offS = Math.abs(d) < 0.05 || Math.abs(d) > 6 ? off : (a.offS ?? off) + Math.sign(d) * Math.min(Math.abs(d), 2.5 * moved);
+        off = a.offS;
       }
       // right-hand normal of (dx, dy) is (dy, -dx)
       a.x = p[0] + e.dir[0] * s + e.dir[1] * off;

@@ -5,7 +5,7 @@ import { parseCoordinates } from '../geo/geocode';
 import { applyEdits, pushEdit, redo, undo, type History } from '../project/edits';
 import { RoadGraph } from './graph';
 import { profileFor } from './region';
-import { demandAt, Simulation, simSignature } from './simulation';
+import { demandAt, laneOf, Simulation, simSignature } from './simulation';
 import type { LatLon } from '../geo/types';
 
 const C: LatLon = { lat: 41.88, lon: -87.63 };
@@ -226,6 +226,36 @@ describe('simulation', () => {
     expect(metro.vehicles).toBeGreaterThanOrEqual(2);
     expect(bus.boardings + metro.boardings).toBeGreaterThan(5);
     expect(sim.trainCars().some((c) => c.color === 0x8e44ad)).toBe(true);
+  });
+
+  it('changes lanes to pass slow traffic, without adding overlaps', () => {
+    const w = gridFixture(150);
+    for (const r of w.roads) if (r.kind === 'primary' || r.kind === 'secondary') r.lanes = 4; // two lanes each way
+    const run = (lanesOn: boolean) => {
+      const sim = new Simulation(w, profileFor('us'), 400, 9);
+      if (!lanesOn) (sim as unknown as { changeLanes: () => void }).changeLanes = () => {};
+      sim.jumpTo(8.2 * 3600);
+      let worst = 0;
+      for (let i = 0; i < 240; i++) {
+        sim.step(0.5);
+        const byLane = new Map<string, { s: number; len: number }[]>();
+        for (const a of sim.agents) {
+          if (a.kind === 'pedestrian' || a.kind === 'bicycle' || a.kind === 'motorcycle') continue;
+          const k = `${a.path[a.pi]}:${laneOf(a, sim.graph.edges[a.path[a.pi]].lanes)}`;
+          (byLane.get(k) ?? byLane.set(k, []).get(k)!).push(a);
+        }
+        for (const list of byLane.values()) {
+          list.sort((x, y) => y.s - x.s);
+          for (let j = 1; j < list.length; j++) worst = Math.max(worst, -(list[j - 1].s - list[j - 1].len - list[j].s));
+        }
+      }
+      return { worst, changes: sim.laneChanges };
+    };
+    const on = run(true);
+    const off = run(false);
+    expect(on.changes).toBeGreaterThan(0);
+    // vehicles merging from different streets can already overlap briefly; lane changes must not make it worse
+    expect(on.worst).toBeLessThanOrEqual(off.worst + 1);
   });
 
   it('restarts for edits that change trips, not for notes', () => {
