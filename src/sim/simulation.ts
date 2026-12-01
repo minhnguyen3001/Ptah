@@ -1061,7 +1061,8 @@ export class Simulation {
       a.v = 0;
       return;
     }
-    const e = g.edges[a.path[a.pi]];
+    const startEdge = a.path[a.pi];
+    const e = g.edges[startEdge];
     let gap = leaderGap;
     const toEnd = e.len - a.s;
     // Red (or late yellow) light: the stop line acts as a stationary leader.
@@ -1072,9 +1073,10 @@ export class Simulation {
     } else if (sig === 'red' || (sig === 'yellow' && toEnd > a.v * 1.5)) gap = Math.min(gap, toEnd - 1);
     // Spill-back: respect the queue on the next edge.
     const next = a.path[a.pi + 1];
-    if (next !== undefined && gap === Infinity) {
+    // (always, not only without a leader: a leader far ahead may turn off while this car joins a queue)
+    if (next !== undefined) {
       const t = tail.get(next);
-      if (t !== undefined) gap = toEnd + t;
+      if (t !== undefined) gap = Math.min(gap, toEnd + t);
     }
     // Bus stop: pull in at the end of a stop edge.
     const stopHere = a.bus && a.bus.lastStop !== a.pi ? this.transit[a.bus.line].stopAtPath![a.bus.dir].get(a.pi) : undefined;
@@ -1123,6 +1125,11 @@ export class Simulation {
           a.dwell = first !== undefined ? this.serveStop(a.bus.riders, a.bus.cap, a.bus.line, a.bus.dir, first) + 10 : 20;
         } else this.arrive(a);
       }
+    }
+    // entered a new street this tick: later vehicles merging onto it from other streets must queue behind
+    if (!a.done) {
+      const now = a.path[a.pi];
+      if (now !== undefined && now !== startEdge) tail.set(now, Math.min(tail.get(now) ?? Infinity, a.s - a.len));
     }
   }
 
