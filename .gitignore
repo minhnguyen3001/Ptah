@@ -6,3 +6,7 @@ playwright-report/
 .env
 .env.*
 .DS_Store
+
+# private working notes (kept locally, never published)
+HANDOFF.md
+TODO.md

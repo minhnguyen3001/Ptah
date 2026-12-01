@@ -166,7 +166,7 @@ Featured cities ship as pre-built files, so they load fast without busy public s
 
 ## For developers
 
-- Engineering state and next steps: [HANDOFF.md](HANDOFF.md) and [TODO.md](TODO.md).
+- Architecture and design decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DECISIONS.md](docs/DECISIONS.md).
 - Before committing, run `npm run build && npm test`. Keep `src/sim` free of three.js and DOM code.
 - Every push to `main` is tested and deployed automatically to GitHub Pages (`.github/workflows/pages.yml`, base path `/Ptah/`). To build the same thing locally, run `npm run build:pages`.
 
