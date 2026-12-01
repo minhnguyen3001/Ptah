@@ -20,7 +20,8 @@ const HEIGHT_SOURCE: Record<string, [string, string]> = {
 const KIND_LABEL: Record<string, string> = {
   pedestrian: 'Pedestrians', bicycle: 'Cyclists', motorcycle: 'Motorbikes', car: 'Cars', taxi: 'Taxis', truck: 'Trucks', bus: 'Buses', emergency: 'Emergency',
 };
-export const fmt = (n: number) => (Math.abs(n) >= 10000 ? `${(n / 1000).toFixed(1)}k` : Math.round(n).toLocaleString());
+const NF = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }); // one formatter: toLocaleString builds one per call
+export const fmt = (n: number) => (Math.abs(n) >= 10000 ? `${(n / 1000).toFixed(1)}k` : NF.format(Math.round(n)));
 
 export function Inspector({
   sel, editable, onEdit, onFocus, onFollow, following, onClose, onLoadDetail, onWalk, walking,
