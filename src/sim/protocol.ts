@@ -50,6 +50,8 @@ export interface AgentView {
   /** Body attitude in radians: nose down under braking (pitch), sideways in turns (roll: + raises the left side). */
   pitch: number;
   roll: number;
+  /** Walking or pedalling pace (m/s, eased): limbs swing with it and come to rest when the agent stops. */
+  stride: number;
 }
 
 export const STRIDE = 8;
@@ -77,7 +79,7 @@ export function decodeAgents(buf: Float32Array): AgentView[] {
     const y = buf[o + 3];
     const hx = buf[o + 4];
     const hy = buf[o + 5];
-    out.push({ id: buf[o], kind: AGENT_KINDS[buf[o + 1]], x, y, hx, hy, under: buf[o + 6] > 0, v: buf[o + 7], fx: x, fy: y, fhx: hx, fhy: hy, tx: x, ty: y, thx: hx, thy: hy, pitch: 0, roll: 0 });
+    out.push({ id: buf[o], kind: AGENT_KINDS[buf[o + 1]], x, y, hx, hy, under: buf[o + 6] > 0, v: buf[o + 7], fx: x, fy: y, fhx: hx, fhy: hy, tx: x, ty: y, thx: hx, thy: hy, pitch: 0, roll: 0, stride: buf[o + 7] });
   }
   return out;
 }
@@ -100,6 +102,7 @@ export function continueFrom(next: AgentView[], prev: AgentView[], dt: number) {
     a.fy = o.ty;
     a.fhx = o.thx;
     a.fhy = o.thy;
+    a.stride = dt > 0 ? o.stride + (a.v - o.stride) * (1 - Math.exp(-dt / 0.25)) : o.stride;
     if (!(dt > 0) || a.kind === 'pedestrian') continue;
     const acc = (a.v - o.v) / dt;
     const yawRate = (o.thx * a.thy - o.thy * a.thx) / dt; // + turning left
