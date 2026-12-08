@@ -263,7 +263,9 @@ export function makeBuildingMaterial(u: { night: { value: number }; lit: { value
             gRough = mix(gRough, 0.05 + 0.15 * g, pane * fade);
             gMetal = mix(gMetal, 0.45, pane * fade);
             float r = hash12(id + seed * 91.7);
-            gLit = mix(uLit * 0.3, pane * step(r, uLit) * (0.45 + 0.75 * hash12(id + 5.3)), fade);
+            // lit rooms: brighter towards the ceiling, curtains dim some to a glow
+            float room = (0.3 + 0.55 * hash12(id + 5.3)) * mix(0.45, 1.0, smoothstep(0.3, 0.8, f.y)) * (g > 0.78 ? 0.5 : 1.0);
+            gLit = mix(uLit * 0.25, pane * step(r, uLit) * room, fade);
             gLitCol = roomLight(hash12(id + 2.1));
           }
           if (shop && style != 0) {
@@ -276,8 +278,9 @@ export function makeBuildingMaterial(u: { night: { value: number }; lit: { value
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16), band * frame + fascia * 0.6);
             gRough = mix(gRough, 0.06, band * (1.0 - frame));
             gMetal = mix(gMetal, 0.55, band * (1.0 - frame));
-            float open = step(0.25, hash12(vec2(floor(bay), seed * 17.0)));
-            gLit = band * (1.0 - frame) * open * (0.6 + 0.4 * vFacade.y / 3.5);
+            // some shops closed; lit ones dimmer near the floor (counters, shelves) and varied from bay to bay
+            float open = step(0.35, hash12(vec2(floor(bay), seed * 17.0)));
+            gLit = band * (1.0 - frame) * open * (0.2 + 0.4 * hash12(vec2(floor(bay), seed + 4.0))) * mix(0.35, 1.0, smoothstep(0.4, 3.2, vFacade.y));
             gLitCol = mix(vec3(1.0, 0.78, 0.5), vec3(0.9, 0.95, 1.0), step(0.7, hash12(vec2(floor(bay), 3.0))));
           }
         }
