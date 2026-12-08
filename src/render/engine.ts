@@ -309,6 +309,7 @@ export class Engine implements WorldRenderer {
   private ro: ResizeObserver;
   private disposed = false;
   private tmpM = new THREE.Matrix4();
+  private tmpE = new THREE.Euler();
   private tmpC = new THREE.Color();
   /** Ground height (m) at local x, y. */
   private h = (x: number, y: number) => sampleTerrain(this.world?.terrain, x, y);
@@ -1639,7 +1640,9 @@ export class Engine implements WorldRenderer {
     const raw = this.clock.getDelta();
     const dt = Math.min(0.1, raw);
     // Simulation runs on wall-clock time so a slow GPU never slows the city down (capped after tab switches).
-    if (this.sim && this.running) this.sim.step(Math.min(1, raw) * this.speed);
+    const simDt = this.running ? Math.min(1, raw) * this.speed : 0;
+    if (this.sim && this.running) this.sim.step(simDt);
+    this.sim?.frameAt(simDt);
     this.updateAgents();
     this.updateSignals();
     this.updateTraffic(dt);
@@ -1706,7 +1709,8 @@ export class Engine implements WorldRenderer {
         const a = slots[i];
         const k = a.kind;
         const palette = palettes[k];
-        this.tmpM.makeRotationY(Math.atan2(a.hx, -a.hy)).setPosition(a.x, a.under ? this.h(a.x, a.y) - ROAD_TUNNEL + 0.1 : this.deckH(a.x, a.y) + lift, -a.y);
+        // heading, then the body's pitch under braking and roll in turns (model forward is +z, left is +x)
+        this.tmpM.makeRotationFromEuler(this.tmpE.set(a.pitch, Math.atan2(a.hx, -a.hy), a.roll, 'YXZ')).setPosition(a.x, a.under ? this.h(a.x, a.y) - ROAD_TUNNEL + 0.1 : this.deckH(a.x, a.y) + lift, -a.y);
         mesh.setMatrixAt(i, this.tmpM);
         this.tmpC.setHex(a.id === this.followId ? 0x00e5ff : palette[a.id % palette.length]);
         // people: small per-person shade shift (the detailed shader also derives trousers, hair and skin from it)
