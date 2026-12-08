@@ -20,11 +20,12 @@ describe('detailed agent models', () => {
     expect(seen).toEqual(new Set(['hatchback', 'sedan', 'suv']));
   });
 
-  it('models merge into one body group plus a two-triangle contact shadow, within the triangle budget', () => {
+  it('models merge into one body group plus two-triangle shadow and headlight quads, within the triangle budget', () => {
     for (const key of keys) {
       const g = nearGeometry(key);
       for (const a of ['position', 'normal', 'color', 'aMat', 'aSwing', 'uv']) expect(g.getAttribute(a), `${key} ${a}`).toBeTruthy();
-      expect(g.groups.length).toBe(2);
+      // body, contact shadow, and for motor vehicles a headlight spill quad
+      expect(g.groups.length).toBe(key === 'pedestrian' || key === 'bicycle' ? 2 : 3);
       expect(g.groups[1].count).toBe(6);
       const tris = g.getAttribute('position').count / 3;
       expect(tris, key).toBeGreaterThan(60);

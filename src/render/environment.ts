@@ -5,7 +5,7 @@ import * as THREE from 'three';
  * horizon with a ring of city blocks, so windows and car bodies reflect a skyline rather than a flat colour.
  * Built once per renderer (one PMREM pass, a few ms); the caller scales envMapIntensity with daylight.
  */
-export function makeEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+export function makeEnvironment(renderer: THREE.WebGLRenderer, overcast = false): THREE.Texture {
   const scene = new THREE.Scene();
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(100, 32, 16),
@@ -13,16 +13,24 @@ export function makeEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
       side: THREE.BackSide,
       depthWrite: false,
       vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      defines: overcast ? { OVERCAST: 1 } : {},
       fragmentShader: `varying vec3 vDir;
         void main() {
           float y = vDir.y;
-          vec3 zenith = vec3(0.20, 0.38, 0.72);
-          vec3 horizon = vec3(0.80, 0.86, 0.92);
+          #ifdef OVERCAST
+            vec3 zenith = vec3(0.42, 0.45, 0.49);
+            vec3 horizon = vec3(0.58, 0.60, 0.62);
+          #else
+            vec3 zenith = vec3(0.20, 0.38, 0.72);
+            vec3 horizon = vec3(0.80, 0.86, 0.92);
+          #endif
           vec3 ground = vec3(0.16, 0.16, 0.17);
           vec3 c = y > 0.0 ? mix(horizon, zenith, pow(y, 0.6)) : mix(horizon * 0.55, ground, pow(-y, 0.4));
           // sun glow, high in the south-west
-          vec3 sd = normalize(vec3(0.5, 0.65, 0.55));
-          c += vec3(1.0, 0.9, 0.75) * (pow(max(dot(vDir, sd), 0.0), 400.0) * 12.0 + pow(max(dot(vDir, sd), 0.0), 8.0) * 0.35);
+          #ifndef OVERCAST
+            vec3 sd = normalize(vec3(0.5, 0.65, 0.55));
+            c += vec3(1.0, 0.9, 0.75) * (pow(max(dot(vDir, sd), 0.0), 400.0) * 12.0 + pow(max(dot(vDir, sd), 0.0), 8.0) * 0.35);
+          #endif
           gl_FragColor = vec4(c, 1.0);
         }`,
     }),
