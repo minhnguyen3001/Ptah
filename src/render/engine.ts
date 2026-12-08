@@ -1606,7 +1606,8 @@ export class Engine implements WorldRenderer {
     this.updateAgents();
     this.updateSignals();
     this.updateTraffic(dt);
-    this.runWork(this.quality === 'low' ? 6 : 10);
+    // when frames are already slow (software GPU) a bigger slice costs little and lets the queue finish
+    this.runWork(Math.max(this.quality === 'low' ? 6 : 10, Math.min(60, raw * 1000 * 0.2)));
     this.cullChunks(dt);
     this.updateWeather(dt);
     this.updateCamera(dt);
@@ -1826,7 +1827,7 @@ export class Engine implements WorldRenderer {
         this.roadMat.envMap = envRoad;
         this.roadMat.needsUpdate = true;
       }
-      this.roadMat.envMapIntensity = this.wet.value * (0.4 + 1.4 * day) * (look ? 0.45 : 1); // the photographed sky is brighter than the procedural one
+      this.roadMat.envMapIntensity = this.wet.value * (0.4 + 1.4 * day) * (look ? 0.25 : 1); // the photographed sky is brighter than the procedural one
     }
     const dark = Math.min(1, (1 - day) * 1.4);
     this.lampGlow.value = dark;
@@ -1854,7 +1855,10 @@ export class Engine implements WorldRenderer {
     fog.near = (d + span * 1.2) * haze;
     fog.far = fog.near + span * 4 * haze;
     this.sun.intensity *= this.weather === 'clear' ? 1 : 0.55;
-    if (look) lightWithSky(this.scene, this.hemi, this.look!, look);
+    if (look) lightWithSky(this.scene, this.hemi, this.look!, look, day);
+    // walls get more of the sky than the ground does (they see the bright horizon, not just the zenith)
+    this.buildingMat.envMap = look;
+    this.buildingMat.envMapIntensity = 1 + 0.35 * day;
   }
 
   private trackPerf(dt: number) {
