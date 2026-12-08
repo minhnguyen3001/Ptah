@@ -1101,6 +1101,9 @@ export class Simulation {
         for (let j = k - 1; j >= 0; j--) {
           const l = list[j];
           if (a.kind === 'motorcycle' && this.region.motorcycleFiltering && l.kind !== 'motorcycle') continue;
+          // a leader that already moved on to the next street this tick is seen through the spill-back check
+          // (measured here, its position on the new street read as a huge negative gap: a dead stop for one tick)
+          if (l.done || l.path[l.pi] !== a.path[a.pi]) continue;
           leaderGap = l.s - l.len - a.s;
           leaderV = l.v;
           break;
@@ -1323,7 +1326,10 @@ export class Simulation {
     // entered a new street this tick: later vehicles merging onto it from other streets must queue behind
     if (!a.done) {
       const now = a.path[a.pi];
-      if (now !== undefined && now !== startEdge) tail.set(now, Math.min(tail.get(now) ?? Infinity, a.s - a.len));
+      if (now !== undefined && now !== startEdge && a.s - a.len < (tail.get(now) ?? Infinity)) {
+        tail.set(now, a.s - a.len);
+        tailV.set(now, a.v);
+      }
     }
   }
 
