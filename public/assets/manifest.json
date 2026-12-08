@@ -1,0 +1,397 @@
+{
+ "note": "Third-party art assets for Ptah. Every item is CC0; credits are given anyway in ASSETS-CREDITS.md.",
+ "total_bytes": 8960545,
+ "assets": [
+  {
+   "id": "asphalt",
+   "file": "textures/asphalt/",
+   "maps": {
+    "color": "textures/asphalt/color.webp",
+    "normal": "textures/asphalt/normal.webp",
+    "orm": "textures/asphalt/orm.webp"
+   },
+   "category": "texture/ground",
+   "size_m": null,
+   "title": "Asphalt 010",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Asphalt010",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 323946
+  },
+  {
+   "id": "sidewalk_slabs",
+   "file": "textures/sidewalk_slabs/",
+   "maps": {
+    "color": "textures/sidewalk_slabs/color.webp",
+    "normal": "textures/sidewalk_slabs/normal.webp",
+    "orm": "textures/sidewalk_slabs/orm.webp"
+   },
+   "category": "texture/ground",
+   "size_m": null,
+   "title": "Paving Stones 111",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=PavingStones111",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 172394
+  },
+  {
+   "id": "plaza_paving",
+   "file": "textures/plaza_paving/",
+   "maps": {
+    "color": "textures/plaza_paving/color.webp",
+    "normal": "textures/plaza_paving/normal.webp",
+    "orm": "textures/plaza_paving/orm.webp"
+   },
+   "category": "texture/ground",
+   "size_m": 3.5,
+   "title": "Paving Stones 128",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=PavingStones128",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 231442
+  },
+  {
+   "id": "grass",
+   "file": "textures/grass/",
+   "maps": {
+    "color": "textures/grass/color.webp",
+    "normal": "textures/grass/normal.webp",
+    "orm": "textures/grass/orm.webp"
+   },
+   "category": "texture/ground",
+   "size_m": 1.4,
+   "title": "Grass 001",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Grass001",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 472322
+  },
+  {
+   "id": "concrete",
+   "file": "textures/concrete/",
+   "maps": {
+    "color": "textures/concrete/color.webp",
+    "normal": "textures/concrete/normal.webp",
+    "orm": "textures/concrete/orm.webp"
+   },
+   "category": "texture/wall",
+   "size_m": 1.1,
+   "title": "Concrete 034",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Concrete034",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 63846
+  },
+  {
+   "id": "brick_red",
+   "file": "textures/brick_red/",
+   "maps": {
+    "color": "textures/brick_red/color.webp",
+    "normal": "textures/brick_red/normal.webp",
+    "orm": "textures/brick_red/orm.webp"
+   },
+   "category": "texture/wall",
+   "size_m": 2.4,
+   "title": "Bricks 085",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Bricks085",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 138586
+  },
+  {
+   "id": "brick_white",
+   "file": "textures/brick_white/",
+   "maps": {
+    "color": "textures/brick_white/color.webp",
+    "normal": "textures/brick_white/normal.webp",
+    "orm": "textures/brick_white/orm.webp"
+   },
+   "category": "texture/wall",
+   "size_m": 1.05,
+   "title": "Bricks 060",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Bricks060",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 258396
+  },
+  {
+   "id": "plaster",
+   "file": "textures/plaster/",
+   "maps": {
+    "color": "textures/plaster/color.webp",
+    "normal": "textures/plaster/normal.webp",
+    "orm": "textures/plaster/orm.webp"
+   },
+   "category": "texture/wall",
+   "size_m": null,
+   "title": "Plaster 001",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Plaster001",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 150064
+  },
+  {
+   "id": "facade_glass_curtain",
+   "file": "textures/facade_glass_curtain/",
+   "maps": {
+    "color": "textures/facade_glass_curtain/color.webp",
+    "normal": "textures/facade_glass_curtain/normal.webp",
+    "orm": "textures/facade_glass_curtain/orm.webp"
+   },
+   "category": "texture/facade",
+   "size_m": null,
+   "title": "Facade 001",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Facade001",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 39200
+  },
+  {
+   "id": "facade_office_grid",
+   "file": "textures/facade_office_grid/",
+   "maps": {
+    "color": "textures/facade_office_grid/color.webp",
+    "normal": "textures/facade_office_grid/normal.webp",
+    "orm": "textures/facade_office_grid/orm.webp"
+   },
+   "category": "texture/facade",
+   "size_m": null,
+   "title": "Facade 006",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Facade006",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 38388
+  },
+  {
+   "id": "facade_stone_mullion",
+   "file": "textures/facade_stone_mullion/",
+   "maps": {
+    "color": "textures/facade_stone_mullion/color.webp",
+    "normal": "textures/facade_stone_mullion/normal.webp",
+    "orm": "textures/facade_stone_mullion/orm.webp",
+    "emissive": "textures/facade_stone_mullion/emissive.webp"
+   },
+   "category": "texture/facade",
+   "size_m": null,
+   "title": "Facade 021 A",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Facade021A",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); night window emissive map taken from the same-layout lights-on variant Facade021B (https://ambientcg.com/view?id=Facade021B, CC0), 512 px WebP; displacement/opacity maps dropped.",
+   "bytes": 173640
+  },
+  {
+   "id": "facade_dark_tower",
+   "file": "textures/facade_dark_tower/",
+   "maps": {
+    "color": "textures/facade_dark_tower/color.webp",
+    "normal": "textures/facade_dark_tower/normal.webp",
+    "orm": "textures/facade_dark_tower/orm.webp",
+    "emissive": "textures/facade_dark_tower/emissive.webp"
+   },
+   "category": "texture/facade",
+   "size_m": null,
+   "title": "Facade 024 A",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Facade024A",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); night window emissive map taken from the same-layout lights-on variant Facade024B (https://ambientcg.com/view?id=Facade024B, CC0), 512 px WebP; displacement/opacity maps dropped.",
+   "bytes": 86564
+  },
+  {
+   "id": "facade_brick_windows",
+   "file": "textures/facade_brick_windows/",
+   "maps": {
+    "color": "textures/facade_brick_windows/color.webp",
+    "normal": "textures/facade_brick_windows/normal.webp",
+    "orm": "textures/facade_brick_windows/orm.webp",
+    "emissive": "textures/facade_brick_windows/emissive.webp"
+   },
+   "category": "texture/facade",
+   "size_m": 13.0,
+   "title": "Facade 018 A",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Facade018A",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); night window emissive map taken from the same-layout lights-on variant Facade018B (https://ambientcg.com/view?id=Facade018B, CC0), 512 px WebP; displacement/opacity maps dropped.",
+   "bytes": 285774
+  },
+  {
+   "id": "roof_tiles_terracotta",
+   "file": "textures/roof_tiles_terracotta/",
+   "maps": {
+    "color": "textures/roof_tiles_terracotta/color.webp",
+    "normal": "textures/roof_tiles_terracotta/normal.webp",
+    "orm": "textures/roof_tiles_terracotta/orm.webp"
+   },
+   "category": "texture/roof",
+   "size_m": 2.9,
+   "title": "Roofing Tiles 014 A",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=RoofingTiles014A",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 93416
+  },
+  {
+   "id": "roof_tiles_slate",
+   "file": "textures/roof_tiles_slate/",
+   "maps": {
+    "color": "textures/roof_tiles_slate/color.webp",
+    "normal": "textures/roof_tiles_slate/normal.webp",
+    "orm": "textures/roof_tiles_slate/orm.webp"
+   },
+   "category": "texture/roof",
+   "size_m": 2.9,
+   "title": "Roofing Tiles 013 A",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=RoofingTiles013A",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 73562
+  },
+  {
+   "id": "roof_gravel",
+   "file": "textures/roof_gravel/",
+   "maps": {
+    "color": "textures/roof_gravel/color.webp",
+    "normal": "textures/roof_gravel/normal.webp",
+    "orm": "textures/roof_gravel/orm.webp"
+   },
+   "category": "texture/roof",
+   "size_m": 1.5,
+   "title": "Gravel 023",
+   "author": "Lennart Demes (ambientCG)",
+   "source_url": "https://ambientcg.com/view?id=Gravel023",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "From 1K-JPG set: colour resized to max 1024 px WebP q82; NormalGL to 512 px WebP; AO/roughness/metalness packed into one 512 px ORM WebP (R=AO, G=roughness, B=metalness; AO=1 / metal=0 where the source has no map); displacement/opacity maps dropped.",
+   "bytes": 468728
+  },
+  {
+   "id": "day_partly_cloudy",
+   "file": "hdri/day_partly_cloudy.hdr",
+   "background": "hdri/day_partly_cloudy_bg.jpg",
+   "category": "hdri",
+   "title": "Kloofendal 48d Partly Cloudy (Pure Sky)",
+   "author": "Greg Zaal (Original), Jarod Guest (Sky edits) / Poly Haven",
+   "source_url": "https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "1k Radiance .hdr copied unchanged (for PMREM lighting); Poly Haven tonemapped JPG resized to 2048x1024 JPEG q85 as a visible sky background.",
+   "bytes": 1572078
+  },
+  {
+   "id": "overcast",
+   "file": "hdri/overcast.hdr",
+   "background": "hdri/overcast_bg.jpg",
+   "category": "hdri",
+   "title": "Kloofendal Overcast (Pure Sky)",
+   "author": "Greg Zaal (All) / Poly Haven",
+   "source_url": "https://polyhaven.com/a/kloofendal_overcast_puresky",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "1k Radiance .hdr copied unchanged (for PMREM lighting); Poly Haven tonemapped JPG resized to 2048x1024 JPEG q85 as a visible sky background.",
+   "bytes": 1253405
+  },
+  {
+   "id": "dusk",
+   "file": "hdri/dusk.hdr",
+   "background": "hdri/dusk_bg.jpg",
+   "category": "hdri",
+   "title": "Qwantani Dusk 2 (Pure Sky)",
+   "author": "Greg Zaal (Photography), Jarod Guest (Processing) / Poly Haven",
+   "source_url": "https://polyhaven.com/a/qwantani_dusk_2_puresky",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "1k Radiance .hdr copied unchanged (for PMREM lighting); Poly Haven tonemapped JPG resized to 2048x1024 JPEG q85 as a visible sky background.",
+   "bytes": 1217613
+  },
+  {
+   "id": "night",
+   "file": "hdri/night.hdr",
+   "background": "hdri/night_bg.jpg",
+   "category": "hdri",
+   "title": "Qwantani Night (Pure Sky)",
+   "author": "Greg Zaal (Photography), Jarod Guest (Processing) / Poly Haven",
+   "source_url": "https://polyhaven.com/a/qwantani_night_puresky",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "1k Radiance .hdr copied unchanged (for PMREM lighting); Poly Haven tonemapped JPG resized to 2048x1024 JPEG q85 as a visible sky background.",
+   "bytes": 1588781
+  },
+  {
+   "id": "tree_small_02_impostor",
+   "file": "models/trees/tree_small_02_impostor.glb",
+   "category": "model/tree",
+   "triangles": 6,
+   "title": "Tree Small 02",
+   "author": "Rico Cilliers (All) / Poly Haven",
+   "source_url": "https://polyhaven.com/a/tree_small_02",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "Original multi-million-triangle 1k glTF rendered (orthographic: front, side, top) into a 1024 px RGBA atlas; built a 6-triangle impostor (two crossed vertical quads + one horizontal quad at 75% height), WebP texture (EXT_texture_webp, required), alphaMode MASK 0.5, double-sided. Real-world metres, base at y=0.",
+   "bytes": 129008
+  },
+  {
+   "id": "jacaranda_tree_impostor",
+   "file": "models/trees/jacaranda_tree_impostor.glb",
+   "category": "model/tree",
+   "triangles": 6,
+   "title": "Jacaranda Tree",
+   "author": "Rob Tuytel (guidance), Rico Cilliers (All) / Poly Haven",
+   "source_url": "https://polyhaven.com/a/jacaranda_tree",
+   "license": "CC0-1.0",
+   "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "attribution_required": false,
+   "changes": "Original multi-million-triangle 1k glTF rendered (orthographic: front, side, top) into a 1024 px RGBA atlas; built a 6-triangle impostor (two crossed vertical quads + one horizontal quad at 75% height), WebP texture (EXT_texture_webp, required), alphaMode MASK 0.5, double-sided. Real-world metres, base at y=0.",
+   "bytes": 129392
+  }
+ ]
+}
