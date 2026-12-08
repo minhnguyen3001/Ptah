@@ -149,6 +149,7 @@ function BuildingInspector({ b, editable, onEdit, onFocus, onWalk, walking }: { 
                 kind: 'addBuilding',
                 building: {
                   ...b, id: `u-b-${Date.now().toString(36)}`, footprint: b.footprint.map(([x, y]) => [x + dx, y] as [number, number]),
+                  parts: b.parts?.map((p) => ({ ...p, footprint: p.footprint.map(([x, y]) => [x + dx, y] as [number, number]) })), masts: undefined,
                   origin: 'proposed', heightSource: 'user', useSource: 'user', name: `${b.name ?? 'Building'} (copy)`,
                 },
               });

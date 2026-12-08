@@ -1,6 +1,6 @@
-import type { Venue, Area, Building, Vec2, BuildingUse, LatLon, Rail, RailKind, Road, RoadKind, WorldData } from './types';
+import type { Venue, Area, Building, BuildingPart, Vec2, BuildingUse, LatLon, Rail, RailKind, RoofShape, Road, RoadKind, WorldData } from './types';
 import { clipPolygonRect, coastlineWater, isClosed, joinWays } from './polygons';
-import { hash01, makeProjection, pointInPolygon, signedArea } from './util';
+import { centroid, hash01, makeProjection, pointInPolygon, signedArea } from './util';
 import { offThread } from './offthread';
 
 /**
@@ -39,8 +39,103 @@ const COLOUR_NAMES = new Map(Object.entries({
   black: 0x000000, white: 0xffffff, gray: 0x808080, grey: 0x808080, silver: 0xc0c0c0, red: 0xff0000, maroon: 0x800000,
   orange: 0xffa500, yellow: 0xffff00, olive: 0x808000, lime: 0x00ff00, green: 0x008000, teal: 0x008080, aqua: 0x00ffff,
   blue: 0x0000ff, navy: 0x000080, purple: 0x800080, fuchsia: 0xff00ff, pink: 0xffc0cb, brown: 0xa52a2a,
-  sienna: 0xa0522d, chocolate: 0xd2691e,
+  sienna: 0xa0522d, chocolate: 0xd2691e, beige: 0xf5f5dc, tan: 0xd2b48c, ivory: 0xfffff0, khaki: 0xf0e68c, gold: 0xffd700,
+  lightgrey: 0xd3d3d3, lightgray: 0xd3d3d3, darkgrey: 0xa9a9a9, darkgray: 0xa9a9a9, cream: 0xfffdd0,
 }));
+
+/** Typical colour of an OSM building:material, used when no building:colour is mapped. */
+const MATERIAL_COLOURS = new Map(Object.entries({
+  glass: 0x6f8799, mirror: 0x7d93a6, brick: 0x9a5a3c, concrete: 0xbdbab3, stone: 0xc8bfae, sandstone: 0xd8c29a,
+  limestone: 0xe0d8c4, marble: 0xe8e6e0, granite: 0xa09a94, metal: 0xaab0b6, steel: 0xaab0b6, aluminium: 0xc4c8cc,
+  wood: 0x9a7350, timber_framing: 0xd9cbb0, plaster: 0xe6dfd2, stucco: 0xe6dfd2,
+}));
+
+/** OSM length in metres: "12", "12.5 m", "40 ft", "40'"; anything else (ranges, notes, absurd values) is rejected. */
+export function parseMetres(v: string | undefined): number | undefined {
+  const m = /^\s*(\d{1,4}(?:\.\d+)?)\s*(m|ft|')?\s*$/i.exec(v ?? '');
+  if (!m) return undefined;
+  const n = +m[1] * (m[2] && m[2].toLowerCase() !== 'm' ? 0.3048 : 1);
+  return n <= 1000 ? n : undefined;
+}
+
+const LEVEL_M = 3.2;
+const parseLevels = (v: string | undefined) => (/^\s*\d{1,3}(\.\d+)?\s*$/.test(v ?? '') ? +v! * LEVEL_M : undefined);
+
+/** Facade colour from building:colour, else from building:material. */
+const facadeColour = (tags: Record<string, string>) => parseColour(tags['building:colour']) ?? MATERIAL_COLOURS.get(tags['building:material']?.trim().toLowerCase() ?? '');
+
+const ROOF_SHAPES = new Map<string, RoofShape>(Object.entries({ pyramidal: 'pyramidal', cone: 'pyramidal', dome: 'dome', onion: 'dome', gabled: 'gabled', hipped: 'hipped' }));
+
+/** One building:part from Simple 3D Buildings tags; undefined if its heights make no sense. */
+export function parsePart(tags: Record<string, string>, footprint: Vec2[], fallbackHeight: number): BuildingPart | undefined {
+  const roof = ROOF_SHAPES.get(tags['roof:shape']?.trim() ?? '') ?? 'flat';
+  const size = Math.sqrt(Math.abs(signedArea(footprint)));
+  const mappedRoof = parseMetres(tags['roof:height']) ?? parseLevels(tags['roof:levels']);
+  let roofHeight = roof === 'flat' ? 0 : mappedRoof ?? (roof === 'dome' ? size * 0.56 : Math.min(size * 0.4, 12));
+  const levels = parseLevels(tags['building:levels']);
+  const height = parseMetres(tags.height) ?? (levels !== undefined ? levels + roofHeight : fallbackHeight);
+  const minHeight = parseMetres(tags.min_height) ?? parseLevels(tags['building:min_level']) ?? 0;
+  if (!(height > minHeight + 0.5)) return undefined;
+  roofHeight = Math.min(roofHeight, height - minHeight);
+  const material = tags['building:material']?.trim().toLowerCase();
+  return {
+    footprint, minHeight, height, roof, roofHeight,
+    colour: facadeColour(tags), roofColour: parseColour(tags['roof:colour']), glass: material === 'glass' || material === 'mirror' || undefined,
+  };
+}
+
+/**
+ * Give each building its building:parts (by the part's centre, smallest enclosing outline) and the
+ * masts that rise above it. Parts are only used when they cover most of the outline at ground level,
+ * so a half-loaded set at a tile edge never leaves a hole where the outline was.
+ */
+export function attachParts(buildings: Building[], parts: { tags: Record<string, string>; footprint: Vec2[] }[], masts: { p: Vec2; top: number }[]) {
+  if (!parts.length && !masts.length) return;
+  const CELL = 100;
+  const grid = new Map<string, Building[]>();
+  const area = new Map<Building, number>();
+  for (const b of buildings) {
+    area.set(b, Math.abs(signedArea(b.footprint)));
+    const xs = b.footprint.map((p) => p[0]);
+    const ys = b.footprint.map((p) => p[1]);
+    for (let i = Math.floor(Math.min(...xs) / CELL); i <= Math.floor(Math.max(...xs) / CELL); i++) {
+      for (let j = Math.floor(Math.min(...ys) / CELL); j <= Math.floor(Math.max(...ys) / CELL); j++) {
+        const k = `${i},${j}`;
+        if (!grid.has(k)) grid.set(k, []);
+        grid.get(k)!.push(b);
+      }
+    }
+  }
+  const owner = (p: Vec2) => {
+    let best: Building | undefined;
+    for (const b of grid.get(`${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL)}`) ?? []) {
+      if (pointInPolygon(p, b.footprint) && (!best || area.get(b)! < area.get(best)!)) best = b;
+    }
+    return best;
+  };
+  const found = new Map<Building, BuildingPart[]>();
+  for (const { tags, footprint } of parts) {
+    const b = owner(centroid(footprint));
+    const part = b && parsePart(tags, footprint, b.height); // a part without heights takes the outline's
+    if (part) found.set(b, [...(found.get(b) ?? []), part]);
+  }
+  for (const [b, list] of found) {
+    const ground = list.filter((p) => p.minHeight < 3).reduce((s, p) => s + Math.abs(signedArea(p.footprint)), 0);
+    if (ground < area.get(b)! * 0.6) continue;
+    b.parts = list;
+    // an untagged outline takes its height from the parts' walls (spires and antennas don't add floors)
+    if (b.heightSource === 'estimated') {
+      b.height = Math.max(...list.map((p) => p.height - p.roofHeight));
+      b.heightSource = 'osm-height';
+    }
+  }
+  // a mast's `height` is its own: on a roof we can only trust it as a top when it clears the roof
+  for (const m of masts) {
+    const b = owner(m.p);
+    const top = b && Math.max(b.height, ...(b.parts ?? []).map((p) => p.height));
+    if (b && top !== undefined && m.top > top + 2) (b.masts ??= []).push(m);
+  }
+}
 
 /** OSM `colour` is free text: only #rgb, #rrggbb and the names above are accepted. */
 export function parseColour(v: string | undefined): number | undefined {
@@ -48,6 +143,11 @@ export function parseColour(v: string | undefined): number | undefined {
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s)?.[1];
   return hex === undefined ? COLOUR_NAMES.get(s) : parseInt(hex.length === 3 ? hex.replace(/./g, '$&$&') : hex, 16);
 }
+
+/** Simple 3D Buildings: building:part shapes and masts/antennas with a mapped height (union members). */
+export const partsQuery = (area: string) => `  way["building:part"]${area};
+  relation["type"="multipolygon"]["building:part"]${area}(if:count_members() < 200);
+  node["man_made"~"^(mast|antenna)$"]["height"]${area};`;
 
 export function buildOverpassQuery(c: LatLon, radius: number, part: QueryPart = 'core', bbox?: [number, number, number, number]): string {
   const ll = `${c.lat.toFixed(6)},${c.lon.toFixed(6)}`;
@@ -72,6 +172,7 @@ out;`;
   way["highway"]${a};
   way["railway"~"^(rail|subway|tram|light_rail)$"]${a};
   relation["type"="multipolygon"]["building"]${a}(if:count_members() < 200);
+${partsQuery(a)}
   node["highway"="traffic_signals"]${a};
 );
 out geom;
@@ -214,6 +315,12 @@ export function venueOf(tags: Record<string, string>, footprint: Vec2[]): Venue 
   return { kind, capacity: Math.round(Math.max(150, Math.min(90_000, area * perM2)) / 50) * 50, estimated: true };
 }
 
+const colours = (tags: Record<string, string>) => {
+  const colour = facadeColour(tags);
+  const roofColour = parseColour(tags['roof:colour']);
+  return { ...(colour !== undefined && { colour }), ...(roofColour !== undefined && { roofColour }) };
+};
+
 export function parseOverpass(json: { elements: OsmElement[] }, center: LatLon, radius: number, bounds?: Bounds, tag = ''): WorldData {
   const proj = makeProjection(center);
   const buildings: Building[] = [];
@@ -224,6 +331,9 @@ export function parseOverpass(json: { elements: OsmElement[] }, center: LatLon, 
   const trees: Vec2[] = [];
   const stations: { p: Vec2; name?: string }[] = [];
   const coast: Vec2[][] = [];
+  const parts: { tags: Record<string, string>; footprint: Vec2[] }[] = [];
+  const masts: { p: Vec2; top: number }[] = [];
+  const isPart = (tags: Record<string, string>) => !tags.building && !!tags['building:part'] && tags['building:part'] !== 'no';
   const E = radius * 1.3; // without bounds, area-like features are clipped to this square (matches the terrain extent)
   const B: Bounds = bounds ?? { x0: -E, y0: -E, x1: E, y1: E };
   const inside = (p: Vec2) => (bounds ? p[0] >= B.x0 - 40 && p[0] <= B.x1 + 40 && p[1] >= B.y0 - 40 && p[1] <= B.y1 + 40 : p[0] * p[0] + p[1] * p[1] < (radius * 1.08) ** 2);
@@ -259,7 +369,10 @@ export function parseOverpass(json: { elements: OsmElement[] }, center: LatLon, 
     if (el.type === 'node') {
       if (tags.highway === 'traffic_signals') signalNodes.push(`n${el.id}`);
       else if (tags.natural === 'tree' && el.lat !== undefined && el.lon !== undefined) trees.push(proj.toLocal(el.lat, el.lon));
-      else if ((tags.railway === 'station' || tags.railway === 'halt' || tags.public_transport === 'station') && el.lat !== undefined && el.lon !== undefined && tags.station !== 'bus') stations.push({ p: proj.toLocal(el.lat, el.lon), name: tags.name });
+      else if ((tags.man_made === 'mast' || tags.man_made === 'antenna') && el.lat !== undefined && el.lon !== undefined) {
+        const top = parseMetres(tags.height);
+        if (top) masts.push({ p: proj.toLocal(el.lat, el.lon), top });
+      } else if ((tags.railway === 'station' || tags.railway === 'halt' || tags.public_transport === 'station') && el.lat !== undefined && el.lon !== undefined && tags.station !== 'bus') stations.push({ p: proj.toLocal(el.lat, el.lon), name: tags.name });
       continue;
     }
     if (el.type === 'relation') {
@@ -275,8 +388,12 @@ export function parseOverpass(json: { elements: OsmElement[] }, center: LatLon, 
         outers.forEach((footprint, k) => {
           if (Math.abs(signedArea(footprint)) < 6) return;
           const { height, source: heightSource } = parseHeight(tags, use, rid);
-          buildings.push({ id: `${rid}-${k}`, footprint, height, heightSource, use, useSource: source, name: tags.name, origin: 'real', venue: venueOf(tags, footprint) });
+          buildings.push({ id: `${rid}-${k}`, footprint, height, heightSource, use, useSource: source, name: tags.name, origin: 'real', venue: venueOf(tags, footprint), ...colours(tags) });
         });
+        continue;
+      }
+      if (isPart(tags)) {
+        for (const footprint of outers) parts.push({ tags, footprint });
         continue;
       }
       const kind = areaKind(tags);
@@ -287,7 +404,7 @@ export function parseOverpass(json: { elements: OsmElement[] }, center: LatLon, 
     const pts = el.geometry.map((g) => proj.toLocal(g.lat, g.lon));
     // Packs may cover more than requested: keep only features reaching into the requested circle.
     const near = pts.some(inside);
-    if (!near && (tags.building || tags.highway || tags.railway)) continue;
+    if (!near && (tags.building || tags['building:part'] || tags.highway || tags.railway)) continue;
     const nodeIds = el.nodes.map((n) => `n${n}`);
     const closed = el.nodes.length >= 4 && el.nodes[0] === el.nodes[el.nodes.length - 1];
     const id = `w${el.id}`;
@@ -298,7 +415,11 @@ export function parseOverpass(json: { elements: OsmElement[] }, center: LatLon, 
       if (Math.abs(signedArea(footprint)) < 6) continue;
       const { use, source } = classifyUse(tags);
       const { height, source: heightSource } = parseHeight(tags, use, id);
-      buildings.push({ id, footprint, height, heightSource, use, useSource: source, name: tags.name, origin: 'real', venue: venueOf(tags, footprint) });
+      buildings.push({ id, footprint, height, heightSource, use, useSource: source, name: tags.name, origin: 'real', venue: venueOf(tags, footprint), ...colours(tags) });
+      continue;
+    }
+    if (isPart(tags)) {
+      if (closed) parts.push({ tags, footprint: pts.slice(0, -1) });
       continue;
     }
 
@@ -343,6 +464,8 @@ export function parseOverpass(json: { elements: OsmElement[] }, center: LatLon, 
       rails.push({ id, nodes: nodeIds, points: pts, kind: tags.railway as RailKind, elevated, tunnel, routes: routesByWay.get(el.id) });
     }
   }
+
+  attachParts(buildings, parts, masts);
 
   if (coast.length) {
     // coastlineWater works on a square centred at 0: shift into the tile's frame and back
@@ -392,6 +515,8 @@ const KEEP_TAGS = new Set([
   'building', 'building:levels', 'height', 'amenity', 'capacity', 'shop', 'office', 'name', 'highway', 'oneway', 'junction', 'lanes',
   'maxspeed', 'bridge', 'tunnel', 'layer', 'area', 'railway', 'natural', 'waterway', 'landuse', 'leisure', 'type',
   'public_transport', 'station', 'cycleway', 'cycleway:left', 'cycleway:right', 'cycleway:both',
+  'building:part', 'min_height', 'building:min_level', 'roof:shape', 'roof:height', 'roof:levels',
+  'building:colour', 'building:material', 'roof:colour', 'man_made',
 ]);
 const r6 = (g: { lat: number; lon: number }) => ({ lat: Math.round(g.lat * 1e6) / 1e6, lon: Math.round(g.lon * 1e6) / 1e6 });
 

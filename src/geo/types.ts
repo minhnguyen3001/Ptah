@@ -37,6 +37,27 @@ export interface Building {
   origin: Origin;
   /** Event venue (stadium, arena, theatre, hall): seats from OSM `capacity`, or estimated from floor area. */
   venue?: Venue;
+  /** Mapped 3D shape (OSM building:part): drawn instead of the outline; data and edits still use the outline. */
+  parts?: BuildingPart[];
+  /** Mapped masts/antennas rising above the roof: position and top height above ground. */
+  masts?: { p: Vec2; top: number }[];
+  /** Mapped facade / roof colours (OSM building:colour, building:material, roof:colour). */
+  colour?: number;
+  roofColour?: number;
+}
+
+export type RoofShape = 'flat' | 'pyramidal' | 'dome' | 'gabled' | 'hipped';
+
+/** One OSM building:part: walls from minHeight up, then the roof, to height (metres above ground). */
+export interface BuildingPart {
+  footprint: Vec2[];
+  minHeight: number;
+  height: number;
+  roof: RoofShape;
+  roofHeight: number;
+  colour?: number;
+  roofColour?: number;
+  glass?: boolean;
 }
 
 export interface Venue {
