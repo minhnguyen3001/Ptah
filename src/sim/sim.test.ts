@@ -6,7 +6,7 @@ import { applyEdits, pushEdit, redo, undo, type History } from '../project/edits
 import { RoadGraph } from './graph';
 import { DEMAND_PROFILES } from './demandProfiles';
 import { profileFor } from './region';
-import { demandAt, laneOf, pathsCross, Simulation, simSignature, turnOf, type Agent } from './simulation';
+import { cornerOf, demandAt, laneOf, pathsCross, safeSpeed, Simulation, simSignature, turnOf, turnSpeed, type Agent } from './simulation';
 import type { LatLon } from '../geo/types';
 
 const C: LatLon = { lat: 41.88, lon: -87.63 };
@@ -195,6 +195,77 @@ describe('simulation', () => {
     }
     sim.step(600);
     expect(sim.stats().tripsCompleted).toBeGreaterThan(20);
+  });
+
+  it('rounds corners: leaves one lane and joins the next tangent to both', () => {
+    // east along y=0 into a right turn heading south, 2 m right of each centreline
+    const e1 = { dir: [1, 0] as [number, number], len: 50 };
+    const e2 = { dir: [0, -1] as [number, number], len: 50 };
+    const c = { r: 0, ax: 0, ay: 0, c1x: 0, c1y: 0, c2x: 0, c2y: 0, bx: 0, by: 0 };
+    expect(cornerOf([0, 0], e1, 2, [50, 0], e2, 2, 8, c)).toBe(true);
+    expect(c.r).toBe(8);
+    expect([c.ax, c.ay]).toEqual([42, -2]); // 8 m before the node, in the lane
+    expect([c.bx, c.by]).toEqual([48, -8]); // 8 m after it, in the next lane
+    expect(c.c1y).toBe(-2); // handles along each lane: no kink where the curve meets it
+    expect(c.c2x).toBe(48);
+    // a sidewalk 10 m inside the turn meets its continuation 10 m before the node: the corner grows to reach it
+    expect(cornerOf([0, 0], e1, 10, [50, 0], e2, 10, 2.5, c)).toBe(true);
+    expect(c.r).toBe(11);
+    expect(c.ax).toBeLessThan(c.bx);
+    // no room on a 0.6 m stub
+    expect(cornerOf([0, 0], e1, 2, [50, 0], { dir: [0, -1], len: 0.6 }, 2, 8, c)).toBe(false);
+  });
+
+  it('slows for turns and brakes early and gently for a stopped queue', () => {
+    expect(turnSpeed({ dir: [1, 0] }, { dir: [1, 0] })).toBe(Infinity);
+    const right = turnSpeed({ dir: [1, 0] }, { dir: [0, -1] });
+    expect(right).toBeGreaterThan(4);
+    expect(right).toBeCloseTo(6); // ~22 km/h round a street corner
+    expect(turnSpeed({ dir: [1, 0] }, { dir: [-1, 0] })).toBe(2.5); // U-turn
+    // following at the same speed keeps the 1.1 s headway it always had
+    expect(safeSpeed(1.5 + 11 * 1.1, 11, 11, 3)).toBeCloseTo(11, 6);
+    // 40 m from a stopped queue at 14 m/s: already slowing, but at no more than ~3 m/s² over the next second
+    const v = safeSpeed(40, 0, 14, 3);
+    expect(v).toBeLessThan(14);
+    expect(v).toBeGreaterThan(10);
+    // a car approaching a stop line at 14 m/s comes to rest without ever braking harder than ~4 m/s²
+    let s = 0;
+    let sp = 14;
+    let worst = 0;
+    for (let i = 0; i < 400 && sp > 0.01; i++) {
+      const next = Math.min(sp + 2.5 * 0.1, safeSpeed(80 - s, 0, sp, 3));
+      worst = Math.max(worst, (sp - next) / 0.1);
+      sp = Math.max(0, next);
+      s += sp * 0.1;
+    }
+    expect(s).toBeLessThan(80);
+    expect(80 - s).toBeLessThan(3);
+    expect(worst).toBeLessThan(4.5);
+  });
+
+  it('moves agents continuously: no sideways jumps or pivots at corners', () => {
+    const sim = new Simulation(gridFixture(), profileFor('us'), 150, 3);
+    sim.step(0.1);
+    for (let i = 0; i < 100; i++) sim.step(0.25); // let mid-trip spawns settle
+    let prev = new Map(sim.agents.map((a) => [a.id, { x: a.x, y: a.y, hx: a.hx, hy: a.hy, path: a.path }]));
+    let checked = 0;
+    for (let i = 0; i < 400; i++) {
+      sim.step(0.1);
+      for (const a of sim.agents) {
+        const p = prev.get(a.id);
+        if (!p) continue;
+        const d = Math.hypot(a.x - p.x, a.y - p.y);
+        if (p.path !== a.path) continue; // a new leg (parking search) is only known on arrival
+        checked++;
+        // never faster than its speed allows (a corner curve is shorter than the path, never longer)
+        expect(d).toBeLessThan(Math.max(a.v, 3) * 0.1 * 1.6 + 0.05);
+        // heading turns smoothly: a car at 14 m/s turning a 90° corner takes over half a second
+        const turn = Math.acos(Math.max(-1, Math.min(1, a.hx * p.hx + a.hy * p.hy)));
+        expect(turn).toBeLessThan(0.6);
+      }
+      prev = new Map(sim.agents.map((a) => [a.id, { x: a.x, y: a.y, hx: a.hx, hy: a.hy, path: a.path }]));
+    }
+    expect(checked).toBeGreaterThan(10000);
   });
 
   it('re-seeds traffic when the clock jumps to another hour', () => {
