@@ -40,6 +40,7 @@ export interface Agent {
   lane?: number; // current lane (kept across edges, clamped to each edge's lane count)
   laneT?: number; // seconds since the last lane change
   offS?: number; // smoothed lateral offset, so lane changes glide instead of jump
+  yieldT?: number; // seconds held at this junction by yielding (safety valve against deadlock)
 }
 
 interface Site {
@@ -288,6 +289,27 @@ export function laneOf(a: Pick<Agent, 'id' | 'lane'>, lanes: number): number {
   return Math.min(nl - 1, a.lane ?? a.id % nl);
 }
 
+/** Movement from edge `e` into `n`: 0 = far turn (across oncoming traffic, or a U-turn), 1 = near turn, 2 = straight. `side` is +1 for right-hand traffic. */
+export function turnOf(e: Pick<GEdge, 'dir'>, n: Pick<GEdge, 'dir'>, side: number): 0 | 1 | 2 {
+  if (e.dir[0] * n.dir[0] + e.dir[1] * n.dir[1] < -0.9) return 0;
+  const c = (e.dir[0] * n.dir[1] - e.dir[1] * n.dir[0]) * side; // >0: turning left in right-hand traffic
+  return c > 0.5 ? 0 : c < -0.5 ? 1 : 2;
+}
+
+/**
+ * Do two movements through one junction cross? Each is a chord on a circle around the node, from its entry lane
+ * to its exit lane (lanes sit just to the driving side of each arm); two chords cross iff their ends interleave.
+ */
+export function pathsCross(e1: Pick<GEdge, 'dir'>, n1: Pick<GEdge, 'dir'>, e2: Pick<GEdge, 'dir'>, n2: Pick<GEdge, 'dir'>, side: number): boolean {
+  const ang = (d: Vec2, s: number) => Math.atan2(d[1], d[0]) + s * side * 0.15;
+  const a0 = ang([-e1.dir[0], -e1.dir[1]], 1);
+  const span = (ang(n1.dir, -1) - a0 + 4 * Math.PI) % (2 * Math.PI);
+  const inside = (x: number) => (x - a0 + 4 * Math.PI) % (2 * Math.PI) < span;
+  return inside(ang([-e2.dir[0], -e2.dir[1]], 1)) !== inside(ang(n2.dir, -1));
+}
+
+const ROAD_RANK: Partial<Record<GEdge['kind'], number>> = { highway: 5, primary: 4, secondary: 3, tertiary: 2, residential: 1 };
+
 /**
  * Share of the agent cap active at `hour`. A calibrated `profile` replaces the assumed weekday and weekend curves
  * (AM/PM commute peaks, one broad leisure peak); the holiday curve is always assumed.
@@ -343,6 +365,8 @@ export class Simulation {
   private stopByNode = new Map<number, number>();
   private metros: MetroTrain[] = [];
   private signals = new Map<number, { axis: Vec2; offset: number }>();
+  private incoming = new Map<number, number[]>(); // node -> car edges into it
+  private junctions = new Set<number>(); // nodes where 3+ streets meet (not just a bend or a split way)
   private rand: () => number;
   private nextId = 1;
   private tripsCompleted = 0;
@@ -438,10 +462,12 @@ export class Simulation {
 
   private buildSignals(osmSignals: Set<string>) {
     const g = this.graph;
-    const incoming = new Map<number, GEdge[]>();
-    for (const e of g.edges) if (e.car) incoming.set(e.to, [...(incoming.get(e.to) ?? []), e]);
+    g.edges.forEach((e, k) => {
+      if (e.car) this.incoming.set(e.to, [...(this.incoming.get(e.to) ?? []), k]);
+    });
     g.nodes.forEach((n, i) => {
-      const inc = incoming.get(i) ?? [];
+      const inc = (this.incoming.get(i) ?? []).map((k) => g.edges[k]);
+      if (new Set([...inc.map((e) => e.from), ...n.out.filter((k) => g.edges[k].car).map((k) => g.edges[k].to)]).size >= 3) this.junctions.add(i);
       const roads = new Set(inc.map((e) => e.roadId));
       const majorIn = inc.filter((e) => e.kind === 'highway' || e.kind === 'primary' || e.kind === 'secondary').length;
       // Real signals from OSM; otherwise estimate one where several major approaches meet.
@@ -746,6 +772,8 @@ export class Simulation {
       id: this.nextId++, kind, purpose, path, pi: 0, s: 0, v: 0, vmax,
       len: veh?.len ?? (kind === 'bicycle' ? 1.8 : 0.5),
       side: this.rand() < 0.5 ? 1 : -1, dwell: 0, stopped: 0, done: false, x: 0, y: 0, hx: 1, hy: 0, under: false,
+      from: undefined, to: undefined, bus: undefined, rider: undefined, stopId: undefined, pickupAt: undefined, realPurpose: undefined, parked: undefined,
+      lane: undefined, laneT: undefined, offS: undefined, yieldT: 0, // declared up front so every agent keeps one object shape (faster property access)
     };
   }
 
@@ -1005,7 +1033,7 @@ export class Simulation {
           leaderGap = l.s - l.len - a.s;
           break;
         }
-        this.moveVehicle(a, leaderGap, tail, dt);
+        this.moveVehicle(a, leaderGap, tail, lanes, dt);
       }
     }
 
@@ -1081,7 +1109,43 @@ export class Simulation {
     }
   }
 
-  private moveVehicle(a: Agent, leaderGap: number, tail: Map<number, number>, dt: number) {
+  /**
+   * Must `a` (about to leave `e` for `n`) give way at the junction? Only to vehicles arriving within ~3 s whose path
+   * crosses or merges with its own. Order: emergency vehicles, then (unsignalled) the bigger road, then (signalled
+   * or oncoming) straight before near turn before far turn, else the vehicle from the near side (the right in
+   * right-hand traffic).
+   */
+  private mustYield(a: Agent, e: GEdge, n: GEdge, lanes: Map<number, Agent[]>): boolean {
+    if (a.kind === 'emergency') return false;
+    const g = this.graph;
+    const side = this.region.driveSide === 'right' ? 1 : -1;
+    const signal = this.signals.has(e.to);
+    const turnA = turnOf(e, n, side);
+    // only the front vehicle of each lane into the node can get there first
+    for (const ei of this.incoming.get(e.to)!) for (let l = 0, eo = g.edges[ei]; l < Math.max(1, Math.min(8, eo.lanes)); l++) {
+      const o = lanes.get(ei * 8 + l)?.[0];
+      // (o may already have moved this tick, past the node)
+      if (!o || eo === e || o.done || o.path[o.pi] !== ei || o.pi + 1 >= o.path.length || o.dwell > 0 || eo.len - o.s > o.v * 3 || this.signalState(eo) === 'red') continue;
+      const no = g.edges[o.path[o.pi + 1]];
+      if (no !== n && !pathsCross(e, n, eo, no, side)) continue;
+      if (o.kind === 'emergency') return true;
+      const ra = ROAD_RANK[e.kind] ?? 0;
+      const ro = ROAD_RANK[eo.kind] ?? 0;
+      if (!signal && ra !== ro) {
+        if (ro > ra) return true;
+        continue;
+      }
+      const turnO = turnOf(eo, no, side);
+      if (turnO !== turnA && (signal || e.dir[0] * eo.dir[0] + e.dir[1] * eo.dir[1] < -0.7)) {
+        if (turnO > turnA) return true;
+        continue;
+      }
+      if ((e.dir[0] * eo.dir[1] - e.dir[1] * eo.dir[0]) * side > 0.3) return true;
+    }
+    return false;
+  }
+
+  private moveVehicle(a: Agent, leaderGap: number, tail: Map<number, number>, lanes: Map<number, Agent[]>, dt: number) {
     const g = this.graph;
     if (a.dwell > 0) {
       a.dwell -= dt;
@@ -1098,12 +1162,22 @@ export class Simulation {
       // Emergency vehicles proceed through red with caution instead of stopping.
       if (sig !== 'green' && toEnd < 25) gap = Math.min(gap, toEnd + 6);
     } else if (sig === 'red' || (sig === 'yellow' && toEnd > a.v * 1.5)) gap = Math.min(gap, toEnd - 1);
-    // Spill-back: respect the queue on the next edge.
-    const next = a.path[a.pi + 1];
+    // Spill-back: respect the queue on the streets ahead, looking past very short ones a tick can cross whole.
     // (always, not only without a leader: a leader far ahead may turn off while this car joins a queue)
-    if (next !== undefined) {
-      const t = tail.get(next);
-      if (t !== undefined) gap = Math.min(gap, toEnd + t);
+    for (let i = a.pi + 1, d = toEnd; i < a.path.length && (d < 30 || i === a.pi + 1); i++) {
+      const t = tail.get(a.path[i]);
+      if (t !== undefined) {
+        gap = Math.min(gap, d + t);
+        break;
+      }
+      d += g.edges[a.path[i]].len;
+      if (a.kind !== 'emergency' && d < 30 && gap > d - 1 && this.signalState(g.edges[a.path[i]]) === 'red') gap = Math.min(gap, d - 1);
+    }
+    // Give way at the junction; after 8 s held, go anyway so priority loops can't deadlock.
+    const next = a.path[a.pi + 1];
+    if (next !== undefined && toEnd < 30 && this.junctions.has(e.to) && toEnd > a.v * 0.4 && gap > toEnd - 1 && (a.yieldT ?? 0) < 8 && this.mustYield(a, e, g.edges[next], lanes)) {
+      gap = Math.min(gap, toEnd - 1);
+      if (a.v < 0.5) a.yieldT = (a.yieldT ?? 0) + dt;
     }
     // Bus stop: pull in at the end of a stop edge.
     const stopHere = a.bus && a.bus.lastStop !== a.pi ? this.transit[a.bus.line].stopAtPath![a.bus.dir].get(a.pi) : undefined;
@@ -1133,6 +1207,7 @@ export class Simulation {
     while (!a.done && a.s >= g.edges[a.path[a.pi]].len) {
       a.s -= g.edges[a.path[a.pi]].len;
       a.pi++;
+      if (a.yieldT) a.yieldT = 0;
       if (a.pickupAt === a.pi) {
         a.dwell = 12; // passenger gets in
         a.s = 0;
