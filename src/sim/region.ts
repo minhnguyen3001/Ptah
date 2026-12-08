@@ -2,7 +2,22 @@
  * Regional transport profiles. Mode shares are illustrative assumptions informed by published
  * modal-split figures, not calibrated data. They are shown to the user as assumptions.
  */
+import { DEMAND_PROFILES } from './demandProfiles';
+
 export type TravelMode = 'car' | 'taxi' | 'motorcycle' | 'bicycle' | 'bus' | 'walk';
+
+/** Hour-of-day shape from open traffic counts: 24 values per day type, as a share of the busiest hour. */
+export interface DemandProfile {
+  city: string;
+  lat: number;
+  lon: number;
+  source: string;
+  url: string;
+  licence: string;
+  period: string;
+  weekday: number[];
+  weekend: number[];
+}
 
 export interface RegionProfile {
   id: string;
@@ -15,6 +30,8 @@ export interface RegionProfile {
   busColor: number;
   /** Assumed annual growth in travel demand (population + activity), for timeline projections. */
   growth: number;
+  /** Set only near a city with counts; otherwise the hourly pattern is the assumed curve. */
+  demand?: DemandProfile;
 }
 
 const p = (id: string, label: string, driveSide: 'right' | 'left', s: Record<TravelMode, number>, extra: Partial<RegionProfile> = {}): RegionProfile => ({
@@ -36,9 +53,13 @@ export const PROFILES: Record<string, RegionProfile> = {
 const LEFT_DRIVE = new Set(['gb', 'ie', 'jp', 'au', 'nz', 'in', 'th', 'my', 'sg', 'hk', 'id', 'za', 'ke', 'pk', 'bd', 'lk', 'mo', 'cy', 'mt', 'jm']);
 const ALIASES: Record<string, string> = { ca: 'us', ph: 'th', my: 'th', kh: 'vn', la: 'vn', dk: 'nl', au: 'gb', nz: 'gb', ie: 'gb', sg: 'gb', hk: 'gb' };
 
-export function profileFor(countryCode: string): RegionProfile {
+const CALIBRATED_KM = 5;
+
+export function profileFor(countryCode: string, at?: { lat: number; lon: number }): RegionProfile {
   const cc = countryCode.toLowerCase();
   const base = PROFILES[cc] ?? PROFILES[ALIASES[cc]] ?? PROFILES.default;
   const driveSide = cc ? (LEFT_DRIVE.has(cc) ? 'left' : 'right') : base.driveSide;
-  return { ...base, driveSide };
+  // flat-earth distance is plenty at this range
+  const demand = at && DEMAND_PROFILES.find((d) => 111 * Math.hypot(d.lat - at.lat, (d.lon - at.lon) * Math.cos((d.lat * Math.PI) / 180)) <= CALIBRATED_KM);
+  return { ...base, driveSide, demand };
 }

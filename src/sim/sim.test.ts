@@ -4,6 +4,7 @@ import { makeProjection, signedArea } from '../geo/util';
 import { parseCoordinates } from '../geo/geocode';
 import { applyEdits, pushEdit, redo, undo, type History } from '../project/edits';
 import { RoadGraph } from './graph';
+import { DEMAND_PROFILES } from './demandProfiles';
 import { profileFor } from './region';
 import { demandAt, laneOf, Simulation, simSignature } from './simulation';
 import type { LatLon } from '../geo/types';
@@ -139,6 +140,22 @@ describe('simulation', () => {
     expect(demandAt(8.2, 'weekend')).toBeLessThan(demandAt(14.5, 'weekend'));
     expect(demandAt(8.2, 'weekend')).toBeLessThan(demandAt(8.2));
     expect(demandAt(14.5, 'holiday')).toBeLessThan(demandAt(14.5, 'weekend'));
+  });
+
+  it('uses calibrated hourly shapes only near cities with counts', () => {
+    for (const d of DEMAND_PROFILES) {
+      for (const v of [d.weekday, d.weekend]) {
+        expect(v).toHaveLength(24);
+        expect(v.every((x) => x > 0 && x <= 1)).toBe(true);
+      }
+      expect(Math.max(...d.weekday, ...d.weekend)).toBe(1);
+      expect(profileFor('us', d).demand).toBe(d);
+    }
+    expect(profileFor('us', C).demand).toBeUndefined(); // Chicago keeps the assumed curve
+    const d = DEMAND_PROFILES[0];
+    expect(demandAt(8.5, 'weekday', d)).toBeCloseTo(d.weekday[8]);
+    expect(demandAt(0, 'weekend', d)).toBeCloseTo((d.weekend[23] + d.weekend[0]) / 2); // wraps at midnight
+    expect(demandAt(8.5, 'holiday', d)).toBe(demandAt(8.5, 'holiday'));
   });
 
   it('scales demand for timeline projections', () => {

@@ -469,6 +469,13 @@ export function Dashboard({ headways, onHeadway, hourly, hourlyView = 'proposed'
         ))}
       </div>
       <p className="note">Mode shares and capacities are illustrative assumptions. People and vehicles are synthetic; results are not forecasts.</p>
+      <h4>Time-of-day pattern</h4>
+      {region.demand ? (
+        <p className="note">
+          Weekday and weekend: calibrated from motor-vehicle counts, <a href={region.demand.url} target="_blank" rel="noreferrer">{region.demand.source}</a> ({region.demand.period}; {region.demand.licence}), averaged by hour and scaled to the busiest hour.
+          Only the hourly shape and the weekend-to-weekday ratio come from the counts, not traffic volumes. Using it for all trips, walking and cycling included, is an assumption. Public holiday: assumed.
+        </p>
+      ) : <p className="note">Weekday, weekend and public holiday: an assumed curve, not calibrated to counts for this place.</p>}
     </aside>
   );
 }
