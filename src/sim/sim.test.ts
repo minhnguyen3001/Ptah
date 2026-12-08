@@ -243,12 +243,13 @@ describe('simulation', () => {
     expect(worst).toBeLessThan(4.5);
   });
 
-  it('moves agents continuously: no sideways jumps or pivots at corners', () => {
+  it('moves agents continuously: no sideways jumps, pivots at corners or dead stops', () => {
     const sim = new Simulation(gridFixture(), profileFor('us'), 150, 3);
     sim.step(0.1);
     for (let i = 0; i < 100; i++) sim.step(0.25); // let mid-trip spawns settle
-    let prev = new Map(sim.agents.map((a) => [a.id, { x: a.x, y: a.y, hx: a.hx, hy: a.hy, path: a.path, pi: a.pi }]));
+    let prev = new Map(sim.agents.map((a) => [a.id, { x: a.x, y: a.y, hx: a.hx, hy: a.hy, path: a.path, pi: a.pi, v: a.v }]));
     let checked = 0;
+    let deadStops = 0;
     for (let i = 0; i < 400; i++) {
       sim.step(0.1);
       for (const a of sim.agents) {
@@ -262,10 +263,14 @@ describe('simulation', () => {
         // heading turns smoothly: a car at 14 m/s turning a 90° corner takes over half a second
         const turn = Math.acos(Math.max(-1, Math.min(1, a.hx * p.hx + a.hy * p.hy)));
         expect(turn).toBeLessThan(0.6);
+        // vehicles brake; they do not stop dead from 18 km/h in a tenth of a second (they did whenever the car
+        // ahead turned off into the next street)
+        if (p.v > 5 && a.v < 0.5 && a.dwell <= 0) deadStops++;
       }
-      prev = new Map(sim.agents.map((a) => [a.id, { x: a.x, y: a.y, hx: a.hx, hy: a.hy, path: a.path, pi: a.pi }]));
+      prev = new Map(sim.agents.map((a) => [a.id, { x: a.x, y: a.y, hx: a.hx, hy: a.hy, path: a.path, pi: a.pi, v: a.v }]));
     }
     expect(checked).toBeGreaterThan(10000);
+    expect(deadStops).toBeLessThanOrEqual(2); // (45 before; two cars merging into one street can still force one)
   });
 
   it('re-seeds traffic when the clock jumps to another hour', () => {
