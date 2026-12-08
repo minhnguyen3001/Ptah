@@ -106,13 +106,13 @@ export class SkyLook {
           }`,
         side: THREE.BackSide,
         depthWrite: false,
-        depthTest: false,
+        depthTest: true, // drawn after the city: only pixels where sky shows are shaded
         fog: false,
         toneMapped: false,
       }),
     );
     this.dome.frustumCulled = false;
-    this.dome.renderOrder = -1000;
+    this.dome.renderOrder = 1000;
     this.dome.visible = false;
     this.dome.onBeforeRender = (_r, _s, cam) => {
       this.dome.position.copy(cam.position);
