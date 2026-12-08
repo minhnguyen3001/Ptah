@@ -20,6 +20,7 @@ import { agentGeometry, buildingColor, buildingGeometry, tinted, offsetLine, Pic
 import { makeEnvironment } from './environment';
 import { lightWithSky, SkyLook } from './sky';
 import { loadFacadeTextures, makeBuildingMaterial, setFacadeTextures } from './facades';
+import { loadTreeArt, type TreeSpecies } from './trees';
 import { makeLightPoolMaterial, makeRoadMaterial } from './materials';
 import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeBeamMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, SIGNAL_LENS_Y, signalHousingGeometry, signalLensGeometry, STRIDE_SCALE, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
 import { PRESETS, resolveQuality, type Quality, type QualitySetting } from './quality';
@@ -300,7 +301,9 @@ export class Engine implements WorldRenderer {
   private groundMats: THREE.Material[] = [];
   private treeMesh?: THREE.Object3D;
   /** Tree level of detail: source matrices/colours per species, split between a far and a near mesh. */
-  private treeLod: { far: THREE.InstancedMesh; near: THREE.InstancedMesh; m: Float32Array; c: Float32Array }[] = [];
+  private treeLod: { far: THREE.InstancedMesh; near: THREE.InstancedMesh; m: Float32Array; c: Float32Array; cf: Float32Array }[] = [];
+  /** Photographed tree impostors (Medium/High), streamed in after the map appears. */
+  private treeArt?: TreeSpecies[];
   private treeCam = new THREE.Vector3(1e9, 0, 0);
   private trafficT = 0;
   private signalPoles?: THREE.InstancedMesh;
@@ -488,6 +491,11 @@ export class Engine implements WorldRenderer {
     this.buildTransit();
     if (first) this.look?.start();
     // facade textures stream in after the first frame; until then (or if they fail) facades stay procedural
+    if (first && PRESETS[this.quality].agentDetail) loadTreeArt().then((a) => {
+      if (this.disposed || !this.world) return;
+      this.treeArt = a;
+      this.buildStatic(); // only the trees layer sees new inputs
+    }, () => {});
     if (first && PRESETS[this.quality].agentDetail) loadFacadeTextures().then((t) => !this.disposed && setFacadeTextures(this.buildingMat, t), () => {});
     if (first) this.flyTo(new THREE.Vector3(0, this.h(0, 0), 0), world.radius * 1.15, 0.9, true);
     this.refreshSelection();
@@ -929,14 +937,16 @@ export class Engine implements WorldRenderer {
     });
 
     this.defer('trees', () => {
-      const treesG = this.layer('trees', [t, q, w.trees, ...w.areas]);
+      const art = this.treeArt;
+      const treesG = this.layer('trees', [t, q, w.trees, art, ...w.areas]);
       if (treesG) {
-        const trees = treePoints(w, { low: 1500, medium: 3500, high: 7000 }[q]);
+        const trees = treePoints(w, { low: 1500, medium: 6000, high: 12000 }[q]);
         if (trees.length) {
-          // ~30% conifers for variety; both species instanced
+          // a few conifers among broadleaf species; photographed impostors far away once loaded (Medium/High)
           const jit = (x: number, y: number) => ((x * 73.1 + y * 37.7) % 1 + 1) % 1; // cheap stable jitter
-          const conifer = trees.filter((tr) => jit(tr.p[1], tr.p[0]) < 0.3);
-          const leafy = trees.filter((tr) => jit(tr.p[1], tr.p[0]) >= 0.3);
+          const coniferShare = art ? 0.08 : 0.3;
+          const conifer = trees.filter((tr) => jit(tr.p[1], tr.p[0]) < coniferShare);
+          const leafy = trees.filter((tr) => jit(tr.p[1], tr.p[0]) >= coniferShare);
           const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
           this.treeLod = [];
           this.treeCam.set(1e9, 0, 0);
@@ -950,29 +960,47 @@ export class Engine implements WorldRenderer {
             nearMat = nm;
           }
           const greens = [0x5f8f4e, 0x6f9a52, 0x55804a, 0x7da35a, 0x4f7a45];
+          // impostor photos are already green: tint lightly (season, species, light) instead
+          const tints = [0xdcffd0, 0xe6f7c8, 0xd2f0c4, 0xf0f4c8, 0xc8e8bc, 0xe0f0d0];
           const sc = new THREE.Vector3();
           const group = new THREE.Group();
-          for (const [list, geo, cols] of [[leafy, 'tree', greens], [conifer, 'conifer', [0x3f6b45, 0x4a7a4f, 0x355e3d]]] as const) {
+          type Kind = { list: typeof trees; geo: THREE.BufferGeometry; far: THREE.Material; cols: number[]; near: 'leafy' | 'conifer'; photo: boolean };
+          const kinds: Kind[] = art
+            ? [
+                ...art.map((sp, k) => ({ list: leafy.filter((tr) => jit(tr.p[0] * 1.7, tr.p[1]) * art.length >= k && jit(tr.p[0] * 1.7, tr.p[1]) * art.length < k + 1), geo: sp.geo, far: sp.mat as THREE.Material, cols: tints, near: 'leafy' as const, photo: true })),
+                { list: conifer, geo: agentGeometry('conifer'), far: mat, cols: [0x3f6b45, 0x4a7a4f, 0x355e3d], near: 'conifer', photo: false },
+              ]
+            : [
+                { list: leafy, geo: agentGeometry('tree'), far: mat, cols: greens, near: 'leafy', photo: false },
+                { list: conifer, geo: agentGeometry('conifer'), far: mat, cols: [0x3f6b45, 0x4a7a4f, 0x355e3d], near: 'conifer', photo: false },
+              ];
+          for (const { list, geo, far, cols, near: nearKind, photo } of kinds) {
             if (!list.length) continue;
-            const tm = new THREE.InstancedMesh(agentGeometry(geo), mat, list.length);
+            const tm = new THREE.InstancedMesh(geo, far, list.length);
+            const nearCols = new Float32Array(list.length * 3);
             list.forEach((tr, i) => {
               const [x, y] = tr.p;
               const k = jit(x, y);
-              this.tmpM.makeRotationY(k * 6.28).scale(sc.set(tr.scale, tr.scale * (0.9 + k * 0.3), tr.scale)).setPosition(x, this.h(x, y) + lift, -y);
+              // street trees and park trees vary in size; photos vary a little more in height than width
+              const s = tr.scale * (photo ? 0.8 + 0.55 * jit(y * 3.1, x) : 1);
+              this.tmpM.makeRotationY(k * 6.28).scale(sc.set(s, s * (0.9 + k * 0.3), s)).setPosition(x, this.h(x, y) + lift, -y);
               tm.setMatrixAt(i, this.tmpM);
-              tm.setColorAt(i, this.tmpC.setHex(cols[i % cols.length]));
+              this.tmpC.setHex(cols[i % cols.length]);
+              tm.setColorAt(i, photo ? this.tmpC.clone().multiplyScalar(1.35) : this.tmpC); // the photographed atlases are dark
+              // detailed trees near the camera carry the plain green, shaded by the same tint
+              (photo ? this.tmpC.multiply(new THREE.Color(greens[i % greens.length])) : this.tmpC).toArray(nearCols, i * 3);
             });
             tm.castShadow = shadows;
             group.add(tm);
             if (nearMat) {
               // detailed trees near the camera: cullChunks moves instances between the two meshes as the camera travels
-              const near = new THREE.InstancedMesh(treeGeometry(geo === 'tree' ? 'leafy' : 'conifer'), nearMat, Math.min(list.length, 2500));
+              const near = new THREE.InstancedMesh(treeGeometry(nearKind), nearMat, Math.min(list.length, 2500));
               near.setColorAt(0, this.tmpC);
               near.count = 0;
               near.castShadow = shadows;
               near.receiveShadow = shadows;
               group.add(near);
-              this.treeLod.push({ far: tm, near, m: (tm.instanceMatrix.array as Float32Array).slice(), c: (tm.instanceColor!.array as Float32Array).slice() });
+              this.treeLod.push({ far: tm, near, m: (tm.instanceMatrix.array as Float32Array).slice(), c: nearCols, cf: (tm.instanceColor!.array as Float32Array).slice() });
             }
           }
           this.treeMesh = group;
@@ -1516,7 +1544,7 @@ export class Engine implements WorldRenderer {
         const near = nn < cap && dx * dx + dy * dy + dz * dz < R * R;
         const j = near ? nn++ : nf++;
         (near ? nm : fm).set(t.m.subarray(i * 16, i * 16 + 16), j * 16);
-        (near ? nc : fc).set(t.c.subarray(i * 3, i * 3 + 3), j * 3);
+        (near ? nc : fc).set((near ? t.c : t.cf).subarray(i * 3, i * 3 + 3), j * 3);
       }
       t.far.count = nf;
       t.near.count = nn;

@@ -384,8 +384,8 @@ export function treeGeometry(kind: 'leafy' | 'conifer'): THREE.BufferGeometry {
   const leaf = { g: 1, r: 0.85, uv: true };
   const out: THREE.BufferGeometry[] = [];
   if (kind === 'leafy') {
-    out.push(part(new THREE.CylinderGeometry(0.13, 0.25, 3.4, 7).translate(0, 1.7, 0), 0x5f4a3a, bark));
-    for (let i = 0; i < 3; i++) out.push(part(new THREE.CylinderGeometry(0.04, 0.09, 1.7, 5).translate(0, 0.85, 0).rotateZ(0.65).rotateY(i * 2.1).translate(0, 2.5, 0), 0x5f4a3a, bark));
+    out.push(part(new THREE.CylinderGeometry(0.1, 0.19, 3.4, 7).translate(0, 1.7, 0), 0x75675a, bark));
+    for (let i = 0; i < 3; i++) out.push(part(new THREE.CylinderGeometry(0.04, 0.09, 1.7, 5).translate(0, 0.85, 0).rotateZ(0.65).rotateY(i * 2.1).translate(0, 2.5, 0), 0x75675a, bark));
     out.push(part(lumpy(new THREE.IcosahedronGeometry(1.75, 0), 0.2, 7).translate(0, 4.3, 0), 0x7c8c74, { g: 1, r: 0.95 })); // dense core
     const blobs: [number, number, number, number][] = [[0, 4.5, 0, 2.0], [1.0, 4.0, 0.5, 1.45], [-0.9, 4.1, -0.5, 1.5], [0.2, 5.5, -0.2, 1.45], [-0.5, 3.7, 1.0, 1.25], [0.6, 4.7, -1.1, 1.3], [-1.0, 5.0, 0.7, 1.2]];
     blobs.forEach(([x, y, z, r], i) => out.push(part(lumpy(new THREE.IcosahedronGeometry(r, 1), 0.28, i).translate(x, y, z), 0xffffff, leaf)));
