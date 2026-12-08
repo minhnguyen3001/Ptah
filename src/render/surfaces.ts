@@ -43,7 +43,9 @@ export class Surfaces {
   readonly grass: THREE.MeshStandardMaterial;
   readonly water: THREE.MeshStandardMaterial;
   readonly shore: THREE.MeshStandardMaterial;
+  readonly paved: THREE.MeshStandardMaterial;
   readonly paint = { value: paintRules() };
+  private plaza = tex();
   private asphalt = tex();
   private slabs = tex();
   private grassT = tex();
@@ -54,6 +56,7 @@ export class Surfaces {
     this.grass = this.makeGrass();
     this.water = this.makeWater();
     this.shore = this.makeShore();
+    this.paved = this.makePaved();
   }
 
   /** Fetch the photo textures (once). Low quality keeps flat colours. */
@@ -85,6 +88,7 @@ export class Surfaces {
     void set(this.asphalt, 'asphalt', nrm);
     void set(this.slabs, 'sidewalk_slabs', nrm);
     void set(this.grassT, 'grass', false);
+    void set(this.plaza, 'plaza_paving', false);
   }
 
   private makeStreet() {
@@ -147,8 +151,35 @@ export class Surfaces {
     return m;
   }
 
+  /** The open ground between streets and blocks (squares, yards, lots): worn paving that fades out with distance. */
+  private makePaved() {
+    const m = new THREE.MeshStandardMaterial({ color: 0xcfc8bb, roughness: 0.95 });
+    m.onBeforeCompile = (s) => {
+      Object.assign(s.uniforms, { tNoise: { value: noiseTexture() }, tPlaza: this.plaza.map, uPlazaMean: this.plaza.mean, uWet: this.u.wet });
+      s.vertexShader = s.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      s.fragmentShader = s.fragmentShader
+        .replace('#include <common>', `#include <common>
+          uniform sampler2D tNoise; uniform sampler2D tPlaza; uniform vec3 uPlazaMean; uniform float uWet; varying vec3 vWPos;`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          {
+            vec2 p = vWPos.xz;
+            vec3 t = texture2D(tPlaza, p / 3.5).rgb / uPlazaMean;
+            t = mix(vec3(dot(t, vec3(0.3, 0.59, 0.11))), t, 0.5);
+            // the photo fades into broad weathering where its repeat would show
+            float far = smoothstep(0.01, 0.06, length(fwidth(p / 3.5)));
+            float n = texture2D(tNoise, p * 0.013).r * 0.6 + texture2D(tNoise, p * 0.06).r * 0.4;
+            diffuseColor.rgb *= mix(t, vec3(1.0), 0.55 + far * 0.35) * (0.9 + 0.2 * n);
+            diffuseColor.rgb *= mix(1.0, 0.6, uWet);
+          }`);
+    };
+    m.customProgramCacheKey = () => 'paved1';
+    return m;
+  }
+
   private makeWater() {
-    const m = new THREE.MeshStandardMaterial({ color: 0x2f5866, roughness: 0.06, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+    const m = new THREE.MeshStandardMaterial({ color: 0x14282c, roughness: 0.06, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, { tWaves: { value: waveNormals() }, uTime: this.u.time, uWet: this.u.wet });
       s.vertexShader = s.vertexShader
@@ -318,7 +349,7 @@ const STREET_COLOR = `
     col *= 1.0 - 0.06 * smoothstep(0.9, 0.0, abs(lane - 0.0)) * step(0.5, vLane.y);
   } else if (style == 1.0 || style == 4.0) {
     // paving slabs; sidewalks get a granite kerb stone along their street edge
-    col *= mix(slab, vec3(1.0), 0.15) * (0.95 + 0.1 * (patches - 0.5));
+    col *= mix(slab, vec3(1.0), 0.4) * (0.95 + 0.1 * (patches - 0.5));
     gRough = 0.8;
     float fromKerb = hw + vLane.y * v;
     float kerb = (1.0 - smoothstep(0.26, 0.3, fromKerb)) * step(0.5, abs(vLane.y));
