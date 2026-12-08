@@ -42,6 +42,8 @@ export interface Agent {
   offS: number; // remaining lateral deviation from the lane centre, so lane changes glide instead of jump
   offE: number; // edge and lane-centre offset at the last placement (to tell a lane change from a new street)
   offT: number;
+  offPE: number; // the previous edge and the lateral offset driven at its end
+  offP: number;
   rx: number; // rear point dragged behind the front (body heading); NaN until first placed
   ry: number;
   yieldT?: number; // seconds held at this junction by yielding (safety valve against deadlock)
@@ -837,7 +839,7 @@ export class Simulation {
       len: veh?.len ?? (kind === 'bicycle' ? 1.8 : 0.5),
       side: this.rand() < 0.5 ? 1 : -1, dwell: 0, stopped: 0, done: false, x: 0, y: 0, hx: 1, hy: 0, under: false,
       from: undefined, to: undefined, bus: undefined, rider: undefined, stopId: undefined, pickupAt: undefined, realPurpose: undefined, parked: undefined,
-      lane: undefined, laneT: undefined, offS: 0, offE: -1, offT: 0, rx: NaN, ry: NaN, yieldT: 0, // declared up front (numbers as numbers) so every agent keeps one object shape (faster property access)
+      lane: undefined, laneT: undefined, offS: 0, offE: -1, offT: 0, offPE: -1, offP: 0, rx: NaN, ry: NaN, yieldT: 0, // declared up front (numbers as numbers) so every agent keeps one object shape (faster property access)
     };
   }
 
@@ -1297,6 +1299,7 @@ export class Simulation {
       a.s -= g.edges[a.path[a.pi]].len;
       a.pi++;
       if (a.yieldT) a.yieldT = 0;
+      if (a.pi === a.path.length - 1) this.planParking(a);
       if (a.pickupAt === a.pi) {
         a.dwell = 12; // passenger gets in
         a.s = 0;
@@ -1362,8 +1365,11 @@ export class Simulation {
     return j;
   }
 
-  /** Private cars arriving where jobs are dense either head for a nearby garage or cruise for a space. */
-  private parkOrArrive(a: Agent): boolean {
+  /**
+   * Private cars bound where jobs are dense either head on to a nearby garage or cruise for a space: decided on
+   * the last street of the trip, so the turn onward is known (and driven smoothly) before reaching it.
+   */
+  private planParking(a: Agent): boolean {
     if (a.kind !== 'car' || a.parked || a.purpose === 'delivery') return false;
     a.parked = true;
     const g = this.graph;
@@ -1380,9 +1386,14 @@ export class Simulation {
       a.purpose = 'looking for parking';
     }
     if (!ext?.length) return false;
-    // keep the street just driven as the start of the new path, so the turn onto the next one is rounded too
-    a.path = [a.path[a.path.length - 1], ...ext];
-    a.pi = 1;
+    a.path = [...a.path, ...ext];
+    return true;
+  }
+
+  /** At the end of the path: carry on to park if that was not decided earlier (a trip begun on its last street). */
+  private parkOrArrive(a: Agent): boolean {
+    if (!this.planParking(a)) return false;
+    a.offE = -1; // the turn was not known on the way in, so it is not drawn rounded either (that would jump back)
     return true;
   }
 
@@ -1527,6 +1538,11 @@ export class Simulation {
       if (a.offE === ei && a.offT !== target && isVehicle(a.kind)) dev += a.offT - target;
       dev = Math.abs(dev) > 6 ? 0 : Math.sign(dev) * Math.max(0, Math.abs(dev) - 2.5 * moved);
       a.offS = dev;
+      if (a.offE !== ei) {
+        // remember where in the street left behind it drove: the turn out of it starts there whatever happens next
+        a.offPE = a.offE;
+        a.offP = a.offT + dev;
+      }
       a.offE = ei;
       a.offT = target;
       const base = a.kind === 'pedestrian' ? 2.5 : a.kind === 'bicycle' ? 5 : 8;
@@ -1539,12 +1555,12 @@ export class Simulation {
         e1 = e;
         e2 = g.edges[a.path[a.pi + 1]];
         along = s;
-      } else if (a.pi > 0 && a.pi < a.path.length && s < Math.min(CORNER_MAX, e.len / 2)) {
+      } else if (a.pi > 0 && a.pi < a.path.length && s < Math.min(CORNER_MAX, e.len / 2) && a.offPE === a.path[a.pi - 1]) {
         e1 = g.edges[a.path[a.pi - 1]];
         e2 = e;
         along = e1.len + s;
       }
-      if (e1 && e2 && cornerOf(g.nodes[e1.from].p, e1, this.laneOffset(a, e1, sideSign) + dev, g.nodes[e2.from].p, e2, this.laneOffset(a, e2, sideSign) + dev, base, c) && along > e1.len - c.r && along < e1.len + c.r) {
+      if (e1 && e2 && cornerOf(g.nodes[e1.from].p, e1, (e2 === e ? a.offP - dev : this.laneOffset(a, e1, sideSign)) + dev, g.nodes[e2.from].p, e2, this.laneOffset(a, e2, sideSign) + dev, base, c) && along > e1.len - c.r && along < e1.len + c.r) {
         const u = (along - (e1.len - c.r)) / (2 * c.r);
         const m = 1 - u;
         const w0 = m * m * m;
