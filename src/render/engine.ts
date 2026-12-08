@@ -403,14 +403,11 @@ export class Engine implements WorldRenderer {
       this.agentSlots[k] = m.userData.slots = [];
       this.scene.add(m);
     }
-    if (preset.agentDetail) {
-      this.env = makeEnvironment(this.renderer);
-      this.envGrey = makeEnvironment(this.renderer, true);
-    }
+    if (preset.agentDetail) this.env = makeEnvironment(this.renderer); // the overcast one is made on first bad weather
     const agentMat2 = preset.agentDetail ? makeAgentMaterial({ night: this.night, time: this.agentTime }, this.env) : null;
-    if (agentMat2) this.envMats.push(agentMat2);
     if (agentMat2) {
-      this.roadMat = makeRoadMaterial(this.wet, this.envGrey); // roads only reflect when wet, under grey skies
+      this.envMats.push(agentMat2);
+      this.roadMat = makeRoadMaterial(this.wet, null); // gets the grey sky environment only while wet (updateSky)
       this.poolMat = makeLightPoolMaterial();
       this.beamMat = makeBeamMaterial();
       const mats = [agentMat2, makeContactShadowMaterial(), this.beamMat];
@@ -459,6 +456,8 @@ export class Engine implements WorldRenderer {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
+    // compile the detailed-model shaders in the background now, not as a hitch when the first car drives near
+    if (preset.agentDetail) this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
     this.loop();
   }
 
@@ -1016,6 +1015,7 @@ export class Engine implements WorldRenderer {
             }
           }
           this.treeMesh = group;
+          if (nearMat) this.renderer.compileAsync(group, this.camera, this.scene).catch(() => {});
           treesG.add(group);
         } else this.treeMesh = undefined;
       }
@@ -1520,6 +1520,8 @@ export class Engine implements WorldRenderer {
       }
     }
     this.splitTrees();
+    // signal housings are street furniture: skip their triangles in overview zooms
+    if (this.signalHousing) this.signalHousing.visible = this.camera.position.distanceTo(this.controls.target) < nearDetail;
     for (const store of [this.buildingChunks, this.roadChunks]) {
       for (const c of store.values()) {
         const g = c.pick.mesh.geometry;
@@ -1833,6 +1835,7 @@ export class Engine implements WorldRenderer {
     this.hemi.intensity = 0.85 + 0.15 * day;
     this.hemi.color.setHex(0x8fa6d6).lerp(HEMI_DAY, day);
     this.night.value = 1 - day;
+    if (this.weather !== 'clear' && this.env && !this.envGrey) this.envGrey = makeEnvironment(this.renderer, true);
     const envNow = this.weather === 'clear' ? this.env : this.envGrey;
     for (const m of this.envMats) {
       m.envMapIntensity = 0.12 + 0.88 * day;
@@ -1840,7 +1843,15 @@ export class Engine implements WorldRenderer {
     }
     const wetTarget = this.weather === 'rain' ? 1 : 0;
     this.wet.value += Math.sign(wetTarget - this.wet.value) * Math.min(0.01, Math.abs(wetTarget - this.wet.value));
-    if (this.roadMat) this.roadMat.envMapIntensity = this.wet.value * (0.4 + 1.4 * day);
+    if (this.roadMat) {
+      // dry streets skip environment sampling entirely (they cover most of the screen)
+      const envRoad = this.wet.value > 0 ? this.envGrey : null;
+      if (this.roadMat.envMap !== envRoad) {
+        this.roadMat.envMap = envRoad;
+        this.roadMat.needsUpdate = true;
+      }
+      this.roadMat.envMapIntensity = this.wet.value * (0.4 + 1.4 * day);
+    }
     const dark = Math.min(1, (1 - day) * 1.4);
     if (this.poolMat) {
       this.poolMat.opacity = dark * (0.22 + 0.2 * this.wet.value);
