@@ -1,7 +1,7 @@
 import type { Building, TransitLineSpec, Vec2, WorldData } from '../geo/types';
 import { centroid, dist, hash01, makeSampler, polylineLength, rng, signedArea } from '../geo/util';
 import { LANE_WIDTH, RoadGraph, type GEdge } from './graph';
-import type { RegionProfile, TravelMode } from './region';
+import type { DemandProfile, RegionProfile, TravelMode } from './region';
 
 const CYCLE = 64;
 
@@ -254,7 +254,6 @@ export interface SimParams {
 }
 const WEATHER_SPEED: Record<Weather, number> = { clear: 1, rain: 0.85, snow: 0.65, fog: 0.85 };
 
-/** Daily travel-demand curve in [0,1]. Weekdays: AM/PM commute peaks; weekends: one broad leisure peak. */
 /** Vehicles needed per direction so one leaves each end every `headwayMin` (capped to keep the scene light). */
 export function vehiclesFor(oneWaySeconds: number, headwayMin: number): number {
   return Math.max(1, Math.min(30, Math.ceil(oneWaySeconds / (headwayMin * 60))));
@@ -276,7 +275,18 @@ export function laneOf(a: Pick<Agent, 'id' | 'lane'>, lanes: number): number {
   return Math.min(nl - 1, a.lane ?? a.id % nl);
 }
 
-export function demandAt(hour: number, day: DayType = 'weekday'): number {
+/**
+ * Share of the agent cap active at `hour`. A calibrated `profile` replaces the assumed weekday and weekend curves
+ * (AM/PM commute peaks, one broad leisure peak); the holiday curve is always assumed.
+ */
+export function demandAt(hour: number, day: DayType = 'weekday', profile?: DemandProfile): number {
+  if (profile && day !== 'holiday') {
+    // each value is the average over its hour, so it sits at hh:30; interpolate between those
+    const v = profile[day];
+    const x = (hour + 23.5) % 24;
+    const i = Math.floor(x);
+    return v[i] + (v[(i + 1) % 24] - v[i]) * (x - i);
+  }
   const g = (mu: number, w: number) => Math.exp(-((hour - mu) ** 2) / (2 * w * w));
   if (day === 'weekend') return Math.min(1, (hour < 6 ? 0.07 : 0.1) + 0.68 * g(14.5, 3.2) + 0.15 * g(21, 1.5));
   if (day === 'holiday') return Math.min(1, (hour < 7 ? 0.05 : 0.08) + 0.5 * g(15, 3.5) + 0.2 * g(20.5, 1.5));
@@ -914,7 +924,7 @@ export class Simulation {
     const gap = Math.abs(((t - this.time + 129600) % 86400) - 43200);
     this.time = ((t % 86400) + 86400) % 86400;
     if (gap <= 1800) return;
-    const target = Math.round(this.maxAgents * Math.min(1.8, this.demandScale) * demandAt(this.time / 3600, this.day));
+    const target = Math.round(this.maxAgents * Math.min(1.8, this.demandScale) * demandAt(this.time / 3600, this.day, this.region.demand));
     // drop surplus ordinary trips (never buses, riders or emergency calls); the next ticks spawn mid-trip up to demand
     let movers = this.agents.filter((a) => !a.bus).length;
     for (const a of this.agents) {
@@ -946,7 +956,7 @@ export class Simulation {
 
     // Keep the population of moving agents near demand for this time of day.
     const pull = this.eventPull();
-    const target = Math.round(this.maxAgents * Math.min(1.8, this.demandScale * (1 + pull.boost)) * demandAt(this.time / 3600, this.day));
+    const target = Math.round(this.maxAgents * Math.min(1.8, this.demandScale * (1 + pull.boost)) * demandAt(this.time / 3600, this.day, this.region.demand));
     let movers = 0;
     for (const a of this.agents) if (!a.bus) movers++;
     // While warming up, spawn in bounded batches (placed mid-trip) so no single tick stalls.

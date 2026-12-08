@@ -149,6 +149,10 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DECISIONS.md](d
 | Wider city around you (the outer ring) | [OpenFreeMap](https://openfreemap.org/) vector tiles | ODbL / OpenMapTiles |
 | Hills and terrain | [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | Open data |
 | Place search | OpenStreetMap Nominatim | ODbL |
+| Hourly pattern, within 5 km of Midtown Manhattan | NYC DOT [Automated Traffic Volume Counts](https://data.cityofnewyork.us/d/7ym2-wayt), Manhattan, 2022–2025 | NYC Open Data, no use restrictions ([Admin. Code §23-502](https://nycadmincode.readthedocs.io/t23/c05/index.html)) |
+| Hourly pattern, within 5 km of Shibuya | 「断面交通量情報」, [Japan Road Traffic Information Center](https://www.jartic.or.jp/service/opendata/), October 2026 | [JARTIC terms](https://www.jartic.or.jp/d/opendata/riyou_kiyaku.pdf), CC BY 4.0 compatible |
+
+The hourly patterns are derived from those counts, accessed 8 December 2026 (averaged by hour, holidays left out, scaled to the busiest hour) by `scripts/build-demand-profiles.ts`; the publishers did not make or endorse them. Only the time-of-day shape and the weekend-to-weekday ratio are calibrated, never traffic volumes, and the motor-vehicle shape is assumed to apply to all trips. Everywhere else, and for public holidays, the hourly curve is a hand-made assumption.
 
 Featured cities ship as pre-built files, so they load fast without busy public servers. Other places load live, which can take 30–120 seconds per area when those servers are busy.
 

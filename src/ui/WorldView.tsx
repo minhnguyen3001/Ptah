@@ -124,7 +124,7 @@ export default function WorldView({ project: initial, onExit, onOpenPlace }: { p
   const viewRef = useRef(view);
   viewRef.current = view;
 
-  const region = useMemo(() => profileFor(project.place.countryCode), [project.place.countryCode]);
+  const region = useMemo(() => profileFor(project.place.countryCode, project.place), [project.place.countryCode, project.place.lat, project.place.lon]);
   const proposed = useMemo(() => (base ? applyEdits(base, history.edits) : null), [base, history.edits]);
   const shown = view === 'original' ? base : proposed;
   const seenRef = useRef({ view, edits: history.edits });
