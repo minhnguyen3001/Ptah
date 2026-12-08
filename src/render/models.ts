@@ -28,7 +28,7 @@ export function variantIndex(kind: AgentKind, id: number): number {
   return Math.floor(idHash(id) * NEAR_MODELS[kind].length);
 }
 
-interface Mat { g?: number; r?: number; m?: number; e?: number; swing?: number; pivot?: number }
+interface Mat { g?: number; r?: number; m?: number; e?: number; swing?: number; pivot?: number; uv?: boolean }
 const PAINT: Mat = { g: 1, r: 0.28, m: 0.35 };
 const GLASS: Mat = { r: 0.06, m: 0.6 };
 const TYRE: Mat = { r: 0.92 };
@@ -39,6 +39,7 @@ const C = { glass: 0x16202a, tyre: 0x161616, hub: 0xb9bec4, plastic: 0x23262a, h
 function part(geo: THREE.BufferGeometry, hex: number, mat: Mat = {}): THREE.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo;
   g.clearGroups();
+  const keepUv = mat.uv ? g.attributes.uv : undefined;
   for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
   const n = g.attributes.position.count;
   const c = new THREE.Color(hex);
@@ -53,7 +54,8 @@ function part(geo: THREE.BufferGeometry, hex: number, mat: Mat = {}): THREE.Buff
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setAttribute('aMat', new THREE.BufferAttribute(m, 4));
   g.setAttribute('aSwing', new THREE.BufferAttribute(s, 2));
-  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  // parts without their own uvs sample the opaque centre of a texture (tree trunks under the leaf texture)
+  g.setAttribute('uv', keepUv ?? new THREE.BufferAttribute(new Float32Array(n * 2).fill(0.5), 2));
   return g;
 }
 
@@ -348,6 +350,101 @@ export function nearGeometry(key: ModelKey): THREE.BufferGeometry {
     case 'truck': return truck();
     case 'bus': return bus();
   }
+}
+
+/** Deterministic displacement along the normal, keyed by position so shared corners stay welded. */
+function lumpy(g: THREE.BufferGeometry, amount: number, seed: number): THREE.BufferGeometry {
+  const p = g.attributes.position;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    const h = Math.sin(Math.round(v.x * 100) * 12.9898 + Math.round(v.y * 100) * 78.233 + Math.round(v.z * 100) * 37.719 + seed) * 43758.5453;
+    v.multiplyScalar(1 + (h - Math.floor(h) - 0.5) * amount);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * Near-camera trees (same size as the cheap far ones): a trunk with branches and a canopy of lumpy leaf clusters.
+ * Canopy parts take the instance green; the leaf texture is alpha-tested so edges read as foliage.
+ */
+export function treeGeometry(kind: 'leafy' | 'conifer'): THREE.BufferGeometry {
+  const bark = { r: 0.95 };
+  const leaf = { g: 1, r: 0.85, uv: true };
+  const out: THREE.BufferGeometry[] = [];
+  if (kind === 'leafy') {
+    out.push(part(new THREE.CylinderGeometry(0.13, 0.25, 3.4, 7).translate(0, 1.7, 0), 0x5f4a3a, bark));
+    for (let i = 0; i < 3; i++) out.push(part(new THREE.CylinderGeometry(0.04, 0.09, 1.7, 5).translate(0, 0.85, 0).rotateZ(0.65).rotateY(i * 2.1).translate(0, 2.5, 0), 0x5f4a3a, bark));
+    out.push(part(lumpy(new THREE.IcosahedronGeometry(1.75, 0), 0.2, 7).translate(0, 4.3, 0), 0x7c8c74, { g: 1, r: 0.95 })); // dense core
+    const blobs: [number, number, number, number][] = [[0, 4.5, 0, 2.0], [1.0, 4.0, 0.5, 1.45], [-0.9, 4.1, -0.5, 1.5], [0.2, 5.5, -0.2, 1.45], [-0.5, 3.7, 1.0, 1.25], [0.6, 4.7, -1.1, 1.3], [-1.0, 5.0, 0.7, 1.2]];
+    blobs.forEach(([x, y, z, r], i) => out.push(part(lumpy(new THREE.IcosahedronGeometry(r, 1), 0.28, i).translate(x, y, z), 0xffffff, leaf)));
+  } else {
+    out.push(part(new THREE.CylinderGeometry(0.12, 0.2, 2.2, 6).translate(0, 1.1, 0), 0x5a4232, bark));
+    out.push(part(new THREE.ConeGeometry(1.2, 4.6, 7).translate(0, 3.9, 0), 0x7c8c74, { g: 1, r: 0.95 }));
+    [[1.9, 2.2, 2.2], [1.6, 2.0, 3.3], [1.25, 1.8, 4.3], [0.85, 1.6, 5.2]].forEach(([r, h, y], i) =>
+      out.push(part(lumpy(new THREE.ConeGeometry(r, h, 9, 2, true), 0.22, i).rotateY(i).translate(0, y, 0), 0xe6eee6, leaf)));
+  }
+  const g = mergeGeometries(out)!;
+  out.forEach((p) => p.dispose());
+  return g;
+}
+
+let leafTex: THREE.Texture | undefined;
+/** Canvas leaf texture: pale leaves on transparency (tinted per tree), opaque in the middle for trunks. */
+export function leafTexture(): THREE.Texture {
+  if (leafTex) return leafTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const x = c.getContext('2d')!;
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 1400; i++) {
+    const v = 150 + Math.floor(rnd() * 105);
+    x.fillStyle = `rgb(${v - 10 + Math.floor(rnd() * 20)},${v},${v - 25})`;
+    x.beginPath();
+    x.ellipse(rnd() * 256, rnd() * 256, 3 + rnd() * 5, 1.6 + rnd() * 2.2, rnd() * Math.PI, 0, Math.PI * 2);
+    x.fill();
+  }
+  x.fillStyle = '#f2f2f2';
+  x.fillRect(118, 118, 20, 20);
+  leafTex = new THREE.CanvasTexture(c);
+  leafTex.colorSpace = THREE.SRGBColorSpace;
+  leafTex.wrapS = leafTex.wrapT = THREE.RepeatWrapping;
+  leafTex.anisotropy = 4;
+  return leafTex;
+}
+
+/** Street lamp with a curved arm (pole + arm, and the head as a separate glowing part); road is towards +z. */
+export function lampGeometry(): { pole: THREE.BufferGeometry; head: THREE.BufferGeometry } {
+  const arm = new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 6.6, 0), new THREE.Vector3(0, 7.6, 0.15), new THREE.Vector3(0, 7.35, 1.75)), 8, 0.05, 5);
+  const pole = mergeGeometries([
+    new THREE.CylinderGeometry(0.075, 0.13, 6.7, 7).translate(0, 3.35, 0),
+    new THREE.CylinderGeometry(0.2, 0.24, 0.55, 7).translate(0, 0.27, 0),
+    arm,
+  ])!;
+  const head = new THREE.CylinderGeometry(0.16, 0.26, 0.16, 8).scale(1, 1, 1.8).translate(0, 7.28, 1.85);
+  return { pole, head };
+}
+
+/** Traffic signal: dark housing with three hooded lenses facing oncoming traffic (-z); the lit lens is a separate part. */
+export function signalHousingGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    box(0.36, 1.02, 0.26, 0, 4.9, 0),
+    box(0.5, 1.2, 0.03, 0, 4.9, 0.14), // backplate
+  ];
+  for (const y of [5.22, 4.9, 4.58]) {
+    parts.push(new THREE.CylinderGeometry(0.11, 0.11, 0.03, 10).rotateX(Math.PI / 2).translate(0, y, -0.135));
+    parts.push(new THREE.CylinderGeometry(0.14, 0.14, 0.16, 10, 1, true, Math.PI / 2, Math.PI).rotateX(Math.PI / 2).translate(0, y + 0.01, -0.2)); // hood
+  }
+  const g = mergeGeometries(parts.map((p) => p.toNonIndexed()))!;
+  parts.forEach((p) => p.dispose());
+  return g;
+}
+export const SIGNAL_LENS_Y = { red: 0.32, yellow: 0, green: -0.32 } as const;
+export function signalLensGeometry(): THREE.BufferGeometry {
+  return new THREE.CylinderGeometry(0.115, 0.115, 0.04, 12).rotateX(Math.PI / 2).translate(0, 4.9, -0.15);
 }
 
 // Clothing, hair and skin tones per person come from a hash of their shirt (instance) colour, in linear RGB.
