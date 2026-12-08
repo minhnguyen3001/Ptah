@@ -1776,7 +1776,7 @@ export class Engine implements WorldRenderer {
         this.roadMat.envMap = envRoad;
         this.roadMat.needsUpdate = true;
       }
-      this.roadMat.envMapIntensity = this.wet.value * (0.4 + 1.4 * day);
+      this.roadMat.envMapIntensity = this.wet.value * (0.4 + 1.4 * day) * (look ? 0.45 : 1); // the photographed sky is brighter than the procedural one
     }
     const dark = Math.min(1, (1 - day) * 1.4);
     if (this.poolMat) {

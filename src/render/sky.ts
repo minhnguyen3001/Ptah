@@ -5,7 +5,7 @@ import { assetUrl, loadImage, pixels } from './assets';
 export type SkyId = 'day' | 'overcast' | 'dusk' | 'night';
 const FILE: Record<SkyId, string> = { day: 'day_partly_cloudy', overcast: 'overcast', dusk: 'dusk', night: 'night' };
 /** Mean sky radiance each HDRI is normalised to before lighting: keeps the four skies in a believable proportion. */
-const LEVEL: Record<SkyId, number> = { day: 1, overcast: 0.62, dusk: 0.3, night: 0.022 };
+const LEVEL: Record<SkyId, number> = { day: 1, overcast: 1.15, dusk: 0.65, night: 0.07 };
 /** Visible sky brightness (the backgrounds are display-referred photos; the night one is far brighter than a city night). */
 const BG_GAIN: Record<SkyId, number> = { day: 1, overcast: 0.92, dusk: 0.95, night: 0.3 };
 const ORDER: SkyId[] = ['day', 'overcast', 'dusk', 'night'];
@@ -246,7 +246,7 @@ export function lightWithSky(scene: THREE.Scene, hemi: THREE.HemisphereLight, lo
   scene.background = null;
   if (scene.fog) (scene.fog as THREE.Fog).color.copy(look.fog);
   scene.environment = env;
-  scene.environmentIntensity = 0.6;
+  scene.environmentIntensity = 0.6; // with the sun light on top, a full-strength sky washes out pale walls
   hemi.intensity *= 0.3; // the sky light now fills shadows; keep a little hemisphere fill for night readability
 }
 
