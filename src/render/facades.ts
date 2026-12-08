@@ -222,7 +222,7 @@ export function makeBuildingMaterial(u: { night: { value: number }; lit: { value
           float bl = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           vec3 paint = strong ? diffuseColor.rgb : mix(vec3(bl), diffuseColor.rgb, 0.65);
           float tl = dot(tx.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor.rgb = mix(tx.rgb, tl * paint * 1.15, strong ? 0.8 : TINT[layer]) * (style == 0 ? 0.78 : 1.0);
+          diffuseColor.rgb = mix(tx.rgb, tl * paint * 1.15, strong ? 0.8 : TINT[layer]) * (style == 0 ? 0.56 : 1.0);
           gRough = tx.a;
           bool baked = layer >= ${FIRST_FACADE} && layer < ${FIRST_FACADE + 5} && style != 0;
           bool shop = (style == 4 || style == 2) && vFacade.y < 4.4;

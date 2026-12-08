@@ -5,7 +5,7 @@ import { assetUrl, loadImage, pixels } from './assets';
 export type SkyId = 'day' | 'overcast' | 'dusk' | 'night';
 const FILE: Record<SkyId, string> = { day: 'day_partly_cloudy', overcast: 'overcast', dusk: 'dusk', night: 'night' };
 /** Mean sky radiance each HDRI is normalised to before lighting: keeps the four skies in a believable proportion. */
-const LEVEL: Record<SkyId, number> = { day: 1, overcast: 1.15, dusk: 0.65, night: 0.07 };
+const LEVEL: Record<SkyId, number> = { day: 1, overcast: 1.15, dusk: 0.75, night: 0.3 };
 /** Visible sky brightness (the backgrounds are display-referred photos; the night one is far brighter than a city night). */
 const BG_GAIN: Record<SkyId, number> = { day: 1, overcast: 0.92, dusk: 0.95, night: 0.3 };
 const ORDER: SkyId[] = ['day', 'overcast', 'dusk', 'night'];
@@ -242,12 +242,14 @@ export class SkyLook {
 const wrap = (u: number) => u - Math.round(u);
 
 /** Hand background, fog colour and ambient light over to the photographed sky (after the procedural sky has set them). */
-export function lightWithSky(scene: THREE.Scene, hemi: THREE.HemisphereLight, look: SkyLook, env: THREE.Texture) {
+export function lightWithSky(scene: THREE.Scene, hemi: THREE.HemisphereLight, look: SkyLook, env: THREE.Texture, day: number) {
   scene.background = null;
   if (scene.fog) (scene.fog as THREE.Fog).color.copy(look.fog);
   scene.environment = env;
-  scene.environmentIntensity = 0.6; // with the sun light on top, a full-strength sky washes out pale walls
-  hemi.intensity *= 0.3; // the sky light now fills shadows; keep a little hemisphere fill for night readability
+  // ground, roads and trees face the bright zenith: a full-strength sky turns pavement white
+  scene.environmentIntensity = 0.3;
+  // by day the sky light fills shadows; after dark the photographed night sky is too dim, so keep the moonlit fill
+  hemi.intensity *= 1 - 0.5 * day;
 }
 
 async function loadSky(id: SkyId): Promise<Sky> {
