@@ -9,6 +9,7 @@
  */
 import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { FEATURED } from '../src/geo/geocode';
+import { writeData } from './write-data';
 import { buildOverpassQuery, OVERPASS_MIRRORS, PACK_RADIUS, packFile, slimElements, type PackIndexEntry } from '../src/geo/osm';
 
 const UA = 'Ptah-pack-builder/0.1 (open-source city planning sim)';
@@ -41,16 +42,22 @@ for (const place of FEATURED.filter((p) => !only || p.name === only)) {
   const file = packFile(center);
   console.log(`${place.name} → ${file}`);
   const t0 = Date.now();
-  const core = await query(buildOverpassQuery(center, PACK_RADIUS, 'core'));
-  const extras = await query(buildOverpassQuery(center, PACK_RADIUS, 'extras'));
-  const stations = await query(buildOverpassQuery(center, PACK_RADIUS, 'stations'));
-  const pack = { center, radius: PACK_RADIUS, builtAt: new Date().toISOString(), core: slimElements(core.elements), extras: slimElements(extras.elements), stations: slimElements(stations.elements) };
-  const json = JSON.stringify(pack);
-  writeFileSync(`public/packs/${file}`, json);
-  const i = index.findIndex((e) => e.file === file);
-  const entry = { name: place.name, lat: place.lat, lon: place.lon, radius: PACK_RADIUS, file, builtAt: pack.builtAt };
-  if (i >= 0) index[i] = entry;
-  else index.push(entry);
-  writeFileSync(indexPath, JSON.stringify(index, null, 2));
-  console.log(`  ${(json.length / 1e6).toFixed(1)} MB, ${pack.core.length + pack.extras.length} elements, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  // one busy city must not stop the others
+  try {
+    const core = await query(buildOverpassQuery(center, PACK_RADIUS, 'core'));
+    const extras = await query(buildOverpassQuery(center, PACK_RADIUS, 'extras'));
+    const stations = await query(buildOverpassQuery(center, PACK_RADIUS, 'stations'));
+    const pack = { center, radius: PACK_RADIUS, builtAt: new Date().toISOString(), core: slimElements(core.elements), extras: slimElements(extras.elements), stations: slimElements(stations.elements) };
+    const json = JSON.stringify(pack);
+    writeData(`public/packs/${file}`, json);
+    const i = index.findIndex((e) => e.file === file);
+    const entry = { name: place.name, lat: place.lat, lon: place.lon, radius: PACK_RADIUS, file, builtAt: pack.builtAt };
+    if (i >= 0) index[i] = entry;
+    else index.push(entry);
+    writeFileSync(indexPath, JSON.stringify(index, null, 2));
+    console.log(`  ${(json.length / 1e6).toFixed(1)} MB, ${pack.core.length + pack.extras.length} elements, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  } catch (e) {
+    console.warn(`  FAILED ${(e as Error).message}`);
+    process.exitCode = 1;
+  }
 }

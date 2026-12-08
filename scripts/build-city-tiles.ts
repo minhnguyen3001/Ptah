@@ -4,7 +4,8 @@
  *
  *   npx tsx scripts/build-city-tiles.ts [reach=1] ["City name"]
  */
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
+import { writeData } from './write-data';
 import { FEATURED } from '../src/geo/geocode';
 import { buildOverpassQuery, OVERPASS_MIRRORS, packFile, slimElements, tileBounds } from '../src/geo/osm';
 import { makeProjection } from '../src/geo/util';
@@ -12,6 +13,7 @@ import { makeProjection } from '../src/geo/util';
 const UA = 'Ptah-tile-builder/0.1 (open-source city planning sim)';
 const reach = Number(process.argv[2] ?? 1);
 const only = process.argv[3];
+const refresh = process.env.REFRESH === '1'; // rebuild tiles that already exist
 
 async function query(q: string): Promise<{ elements: unknown[] }> {
   for (let round = 1; round <= 3; round++) {
@@ -39,7 +41,7 @@ for (const place of FEATURED.filter((p) => !only || p.name === only)) {
     for (let j = -reach; j <= reach; j++) {
       if (!i && !j) continue; // the centre comes from the city pack
       const file = `${dir}/${i}_${j}.json`;
-      if (existsSync(file)) continue;
+      if (!refresh && existsSync(file)) continue;
       const b = tileBounds(i, j);
       const sw = proj.toLatLon([b.x0, b.y0]);
       const ne = proj.toLatLon([b.x1, b.y1]);
@@ -47,7 +49,7 @@ for (const place of FEATURED.filter((p) => !only || p.name === only)) {
       try {
         const res = await query(buildOverpassQuery(center, 0, 'all', [sw.lat, sw.lon, ne.lat, ne.lon]));
         const json = JSON.stringify(slimElements(res.elements));
-        writeFileSync(file, json);
+        writeData(file, json);
         console.log(`${place.name} ${i},${j}: ${(json.length / 1e6).toFixed(2)} MB in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
       } catch (e) {
         console.log(`${place.name} ${i},${j}: FAILED ${(e as Error).message}`);
