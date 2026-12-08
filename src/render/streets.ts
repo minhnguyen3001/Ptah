@@ -393,12 +393,18 @@ export function shoreGeometry(a: Area, y: number, E: number, groundY: (p: Vec2) 
     if (ring.length < 3) return;
     // walk each ring with the water on its left
     const ccw = signedArea(ring) > 0;
-    const loop = (k === 0) === ccw ? ring : [...ring].reverse();
+    let loop = (k === 0) === ccw ? ring : [...ring].reverse();
+    // start a closed shore mid-edge, so the strip's unmitred ends lie on a straight edge
+    if (!loop.some(onBox)) {
+      const a = loop[loop.length - 1];
+      const m: Vec2 = [(a[0] + loop[0][0]) / 2, (a[1] + loop[0][1]) / 2];
+      loop = [m, ...loop];
+    }
     // split into runs of real shore
     let run: Vec2[] = [];
     const flush = () => {
       if (run.length >= 2) {
-        strip(B, offsetLine(run, 3), 6, () => y + 0.01, shoreCol, [3, 0, 0, 0]);
+        strip(B, run, 12, () => y + 0.01, shoreCol, [6, 0, 0, 0]); // the land half is transparent
         const bank = offsetLine(run, -0.4);
         strip(K, bank, 0.8, (p) => Math.max(y, groundY(p)) + 0.09, STONE, [0.4, 0, 0, SURF.stone]);
         wall(K, [...run].reverse(), (p) => Math.max(y, groundY(p)) + 0.09, () => y - 0.2, STONE, SURF.stone);
