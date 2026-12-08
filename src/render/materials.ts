@@ -45,32 +45,6 @@ export function noiseTexture(): THREE.Texture {
   return noiseTex;
 }
 
-/**
- * Streets and pavements: vertex colours with world-space grain, and when `wet` rises (rain) a darker, glossy
- * surface with puddles that mirror the sky environment.
- */
-export function makeRoadMaterial(wet: { value: number }, envMap: THREE.Texture | null): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, envMap });
-  mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uWet = wet;
-    shader.uniforms.tNoise = { value: noiseTexture() };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vWorldXZ;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uWet;\nuniform sampler2D tNoise;\nvarying vec2 vWorldXZ;\nfloat gPuddle;')
-      .replace('#include <color_fragment>', `#include <color_fragment>
-        float grain = texture2D(tNoise, vWorldXZ * 0.35).g;
-        float patches = texture2D(tNoise, vWorldXZ * 0.021).r;
-        diffuseColor.rgb *= 0.86 + 0.18 * grain + 0.1 * (patches - 0.5);
-        // puddles: small, sparse, smooth-edged
-        gPuddle = smoothstep(0.6, 0.68, texture2D(tNoise, vWorldXZ * 0.07 + 0.37).r * 0.7 + grain * 0.3) * uWet;
-        diffuseColor.rgb *= mix(1.0, 0.5, uWet) * (1.0 - 0.3 * gPuddle);`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, mix(0.3, 0.03, gPuddle / max(uWet, 0.001)), uWet);');
-  };
-  return mat;
-}
-
 let poolTex: THREE.Texture | undefined;
 /** Additive pool of warm light on the ground under street lamps (opacity follows darkness). */
 export function makeLightPoolMaterial(): THREE.MeshBasicMaterial {
