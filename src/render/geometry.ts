@@ -7,6 +7,7 @@ import { hash01, signedArea } from '../geo/util';
 export const v3 = (p: Vec2, h = 0) => new THREE.Vector3(p[0], h, -p[1]);
 
 import { ESTIMATED_TINT, PROPOSED_COLOR, USE_COLORS } from './palette';
+import { facadeCode, roofLayer, wallLayer } from './facades';
 export { ESTIMATED_TINT, PROPOSED_COLOR, USE_COLORS };
 
 export interface BuildingStyle {
@@ -44,6 +45,11 @@ export function buildingColor(b: Building, style: BuildingStyle): THREE.Color {
   return c;
 }
 
+/** Buildings whose colour must read over the facade texture: proposals and highlighted estimates. */
+export function tinted(b: Building, style: BuildingStyle): boolean {
+  return b.origin === 'proposed' || (style.highlightEstimated && b.heightSource === 'estimated');
+}
+
 /** Facade style: 1 punched windows, 2 glass curtain wall (towers), 3 blank (industrial, parking), 4 shops on the ground floor. */
 function facadeStyle(b: Building, height: number, glass?: boolean) {
   return glass || (height > 40 && (b.use === 'office' || height > 70)) ? 2
@@ -64,6 +70,8 @@ class Shape {
   col: number[] = [];
   wall: number[] = [];
   fac: number[] = [];
+  /** aWall value of roof triangles (texture layer, see facades.ts) */
+  roof = 0;
 
   /** Walls from y0 to y1; v0 = height above ground at y0, so window rows line up across stacked parts. */
   walls(pts: Vec2[], y0: number, y1: number, v0: number, color: THREE.Color, style: number) {
@@ -88,19 +96,21 @@ class Shape {
     }
   }
 
-  /** A roof triangle, wound and lit facing up. */
-  tri(p1: P3, p2: P3, p3: P3, c: THREE.Color) {
+  /** A roof triangle, wound and lit facing up; with `wall` it is a gable end and gets facade coordinates. */
+  tri(p1: P3, p2: P3, p3: P3, c: THREE.Color, wall?: { code: number; v0: number }) {
     const n = new THREE.Vector3(...p2).sub(new THREE.Vector3(...p1)).cross(new THREE.Vector3(...p3).sub(new THREE.Vector3(...p1))).normalize();
     if (n.y < -1e-6) {
       [p2, p3] = [p3, p2];
       n.negate();
     }
+    const len = Math.hypot(p2[0] - p1[0], p2[2] - p1[2]) || 1;
     for (const q of [p1, p2, p3]) {
       this.pos.push(...q);
       this.nrm.push(n.x, n.y, n.z);
       this.col.push(c.r, c.g, c.b);
-      this.wall.push(0);
-      this.fac.push(0, 0);
+      this.wall.push(wall ? wall.code : this.roof);
+      if (wall) this.fac.push(((q[0] - p1[0]) * (p2[0] - p1[0]) + (q[2] - p1[2]) * (p2[2] - p1[2])) / len, wall.v0 + q[1] - p1[1]);
+      else this.fac.push(0, 0);
     }
   }
 
@@ -113,14 +123,14 @@ class Shape {
         this.pos.push(p[0], y, -p[1]);
         this.nrm.push(0, 1, 0);
         this.col.push(c.r, c.g, c.b);
-        this.wall.push(0);
+        this.wall.push(this.roof);
         this.fac.push(0, 0);
       }
     }
   }
 
   /** Pitched roof on a quad ordered long side first (a-b and c-d are the long sides). */
-  pitched(quad: [Vec2, Vec2, Vec2, Vec2], h: number, rise: number, hipped: boolean, rc: THREE.Color, wallColor: THREE.Color) {
+  pitched(quad: [Vec2, Vec2, Vec2, Vec2], h: number, rise: number, hipped: boolean, rc: THREE.Color, wallColor: THREE.Color, gable?: { code: number; v0: number }) {
     const ridge = h + rise;
     const [a, bb, c, d] = quad;
     let mid1: Vec2 = [(bb[0] + c[0]) / 2, (bb[1] + c[1]) / 2];
@@ -139,8 +149,8 @@ class Shape {
     this.tri(P(c, h), P(d, h), P(mid2, ridge), rc);
     this.tri(P(c, h), P(mid2, ridge), P(mid1, ridge), rc);
     // ends: wall-coloured gables, or roof slopes when hipped
-    this.tri(P(bb, h), P(c, h), P(mid1, ridge), hipped ? rc : wallColor);
-    this.tri(P(d, h), P(a, h), P(mid2, ridge), hipped ? rc : wallColor);
+    this.tri(P(bb, h), P(c, h), P(mid1, ridge), hipped ? rc : wallColor, hipped ? undefined : gable);
+    this.tri(P(d, h), P(a, h), P(mid2, ridge), hipped ? rc : wallColor, hipped ? undefined : gable);
   }
 
   /** Pyramid (steps = 1) or dome (steps rings shrinking toward the centre on a quarter circle). */
@@ -182,20 +192,21 @@ const MAST = new THREE.Color(0xc7cbd0);
  * Mapped OSM building:parts replace the outline. Attributes: aWall (facade style) and aFacade
  * (meters along perimeter, meters up) drive the window shader.
  */
-export function buildingGeometry(b: Building, color: THREE.Color, base = 0): THREE.BufferGeometry {
+export function buildingGeometry(b: Building, color: THREE.Color, base = 0, strong = false): THREE.BufferGeometry {
   const S = new Shape();
-  if (b.parts) partsShape(S, b, color, base);
-  else outlineShape(S, b, color, base);
+  if (b.parts) partsShape(S, b, color, base, strong);
+  else outlineShape(S, b, color, base, strong);
   for (const m of b.masts ?? []) {
     if (m.top < b.height + 1) continue; // the building was raised past it
     const r = 0.8;
     const sq: Vec2[] = [[m.p[0] - r, m.p[1] - r], [m.p[0] + r, m.p[1] - r], [m.p[0] + r, m.p[1] + r], [m.p[0] - r, m.p[1] + r]];
+    S.roof = 0;
     S.spire(sq, base + b.height, m.top - b.height, MAST, 1);
   }
   return S.finish();
 }
 
-function outlineShape(S: Shape, b: Building, color: THREE.Color, base: number) {
+function outlineShape(S: Shape, b: Building, color: THREE.Color, base: number, strong: boolean) {
   const pts = ccw(b.footprint);
   const h = base + b.height;
   const mappedRoof = b.roofColour !== undefined && b.origin !== 'proposed';
@@ -204,14 +215,19 @@ function outlineShape(S: Shape, b: Building, color: THREE.Color, base: number) {
   // Small rectangular houses get a pitched roof; flat-roofed masonry buildings get a parapet (walls rise past the roof)
   const gable = pitchedRoof(b, pts);
   const top = h + (!gable && (style === 1 || style === 4) && b.height >= 8 ? 0.9 : 0);
-  S.walls(pts, base, top, 0, color, style);
+  const code = facadeCode(style, wallLayer(b, b.height, style, color), strong);
+  S.walls(pts, base, top, 0, color, code);
   if (gable) {
     const rc = mappedRoof ? roof : new THREE.Color(hash01(b.id + 'r') < 0.5 ? 0x9c5a44 : 0x6b6f78).offsetHSL(0, 0, hash01(b.id) * 0.08 - 0.04);
-    S.pitched(gable.quad, h, gable.rise, hash01(b.id + 'h') < 0.45, rc, color);
-  } else S.flat(pts, h, roof);
+    S.roof = facadeCode(0, roofLayer(b, true, rc), strong);
+    S.pitched(gable.quad, h, gable.rise, hash01(b.id + 'h') < 0.45, rc, color, { code, v0: b.height });
+  } else {
+    S.roof = facadeCode(0, roofLayer(b, false, roof), strong);
+    S.flat(pts, h, roof);
+  }
 }
 
-function partsShape(S: Shape, b: Building, color: THREE.Color, base: number) {
+function partsShape(S: Shape, b: Building, color: THREE.Color, base: number, strong: boolean) {
   const real = b.origin !== 'proposed';
   for (const part of b.parts!) {
     const pts = ccw(part.footprint);
@@ -220,9 +236,12 @@ function partsShape(S: Shape, b: Building, color: THREE.Color, base: number) {
     const rc = real && roofHex !== undefined ? color.clone().lerp(new THREE.Color(roofHex), MAPPED) : c.clone().multiplyScalar(0.82);
     const y0 = base + part.minHeight;
     const y1 = base + part.height - part.roofHeight;
-    if (y1 - y0 > 0.05) S.walls(pts, y0, y1, part.minHeight, c, facadeStyle(b, part.height, part.glass));
+    const style = facadeStyle(b, part.height, part.glass);
+    const code = facadeCode(style, wallLayer(b, part.height, style, c, part.glass), strong);
+    if (y1 - y0 > 0.05) S.walls(pts, y0, y1, part.minHeight, c, code);
     const quad = part.roof === 'gabled' || part.roof === 'hipped' ? longSideFirst(pts) : null;
-    if (quad) S.pitched(quad, y1, part.roofHeight, part.roof === 'hipped', rc, c);
+    S.roof = facadeCode(0, roofLayer(b, !!quad, rc), strong);
+    if (quad) S.pitched(quad, y1, part.roofHeight, part.roof === 'hipped', rc, c, { code, v0: part.height - part.roofHeight });
     else if (part.roof === 'pyramidal') S.spire(pts, y1, part.roofHeight, rc, 1);
     else if (part.roof === 'dome') S.spire(pts, y1, part.roofHeight, rc, 4);
     else S.flat(pts, y1, rc);

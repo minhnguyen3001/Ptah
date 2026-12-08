@@ -246,6 +246,7 @@ export function lightWithSky(scene: THREE.Scene, hemi: THREE.HemisphereLight, lo
   scene.background = null;
   if (scene.fog) (scene.fog as THREE.Fog).color.copy(look.fog);
   scene.environment = env;
+  scene.environmentIntensity = 0.6;
   hemi.intensity *= 0.3; // the sky light now fills shadows; keep a little hemisphere fill for night readability
 }
 
