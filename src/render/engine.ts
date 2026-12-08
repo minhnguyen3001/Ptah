@@ -19,7 +19,7 @@ export type { AgentInfo };
 import { agentGeometry, buildingColor, buildingGeometry, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, v3, type BuildingStyle } from './geometry';
 import { makeEnvironment } from './environment';
 import { makeLightPoolMaterial } from './materials';
-import { junctionPlates, junctions, SIDEWALK, streetGeometry } from './streets';
+import { junctionPlates, junctions, shoreGeometry, SIDEWALK, streetGeometry } from './streets';
 import { paintRules, Surfaces } from './surfaces';
 import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeBeamMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, SIGNAL_LENS_Y, signalHousingGeometry, signalLensGeometry, STRIDE_SCALE, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
 import { PRESETS, resolveQuality, type Quality, type QualitySetting } from './quality';
@@ -407,6 +407,7 @@ export class Engine implements WorldRenderer {
     this.surfaces = new Surfaces({ wet: this.wet, time: this.agentTime }, this.quality);
     this.roadMat = this.surfaces.street; // gets the grey sky environment only while wet (updateSky)
     if (preset.agentDetail) this.env = makeEnvironment(this.renderer); // the overcast one is made on first bad weather
+    if (this.env) this.envMats.push(Object.assign(this.surfaces.water, { envMap: this.env })); // water mirrors the sky, dimmed after dark
     const agentMat2 = preset.agentDetail ? makeAgentMaterial({ night: this.night, time: this.agentTime }, this.env) : null;
     if (agentMat2) {
       this.envMats.push(agentMat2);
@@ -682,7 +683,7 @@ export class Engine implements WorldRenderer {
   }
 
   private layerDeps = new Map<string, unknown[]>();
-  private areaGeo = new WeakMap<Area, { g: THREE.BufferGeometry | null; t: unknown; E: number; lift: number }>();
+  private areaGeo = new WeakMap<Area, { g: THREE.BufferGeometry | null; t: unknown; E: number; lift: number; shore?: ReturnType<typeof shoreGeometry> }>();
   private layers3d = new Map<string, THREE.Group>();
   private buildingChunks = new Map<string, { deps: unknown[]; pick: PickMesh }>();
   private roadChunks = new Map<string, { deps: unknown[]; pick: PickMesh }>();
@@ -823,21 +824,28 @@ export class Engine implements WorldRenderer {
       const areas = this.layer('areas', [t, r, ...w.areas]);
       if (areas) {
         const E = r * 1.3;
-        const areaColor = { water: 0x6fa6d0, park: 0xa6c98c, land: 0xe0dacc };
+        const areaColor = { water: 0x6fa6d0, park: 0x7f9a56, land: 0xe0dacc };
         // cache each polygon's triangulation: a streamed tile then only re-merges (sea depends on the world box E)
-        const geoms = w.areas
-          .map((a) => {
-            const c = this.areaGeo.get(a);
-            if (c && c.t === t && c.lift === lift && (!a.sea || c.E === E)) return c.g;
-            const g = polygonGeometry(a.polygon, this.areaHeight(a, E, lift), new THREE.Color(areaColor[a.kind]), a.holes);
-            this.areaGeo.set(a, { g, t, E, lift });
-            return g;
-          })
-          .filter((g): g is THREE.BufferGeometry => !!g);
-        if (geoms.length) {
-          const m = new THREE.Mesh(mergeGeometries(geoms)!, this.flatMat);
+        const byKind = { water: [] as THREE.BufferGeometry[], park: [] as THREE.BufferGeometry[], land: [] as THREE.BufferGeometry[], band: [] as THREE.BufferGeometry[], bank: [] as THREE.BufferGeometry[] };
+        for (const a of w.areas) {
+          let c = this.areaGeo.get(a);
+          if (!c || c.t !== t || c.lift !== lift || (a.sea && c.E !== E)) {
+            const y = this.areaHeight(a, E, lift);
+            const g = polygonGeometry(a.polygon, y, new THREE.Color(areaColor[a.kind]), a.holes);
+            c = { g, t, E, lift, shore: a.kind === 'water' && typeof y === 'number' ? shoreGeometry(a, y, E, (p) => this.hp(p) + lift) : undefined };
+            this.areaGeo.set(a, c);
+          }
+          if (c.g) byKind[a.kind].push(c.g);
+          if (c.shore?.band) byKind.band.push(c.shore.band);
+          if (c.shore?.edge) byKind.bank.push(c.shore.edge);
+        }
+        const S = this.surfaces;
+        for (const [k, mat] of [['water', S.water], ['park', S.grass], ['land', this.flatMat], ['band', S.shore], ['bank', this.roadMat!]] as const) {
+          const geoms = byKind[k];
+          if (!geoms.length) continue;
+          const m = new THREE.Mesh(mergeGeometries(geoms)!, mat);
           m.receiveShadow = shadows;
-          m.userData.ground = true;
+          if (k !== 'band' && k !== 'bank') m.userData.ground = true;
           areas.add(m);
         }
       }

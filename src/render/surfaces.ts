@@ -423,7 +423,7 @@ const STREET_COLOR = `
   }
   gRough = mix(gRough, 0.6, gPaint);
   // rain: darker, glossy surfaces with puddles in the dips (not on walls)
-  gPuddle = smoothstep(0.6, 0.68, texture2D(tNoise, p * 0.07 + 0.37).r * 0.7 + grain * 0.3) * uWet * top * (1.0 - gPaint);
+  gPuddle = smoothstep(0.58, 0.64, texture2D(tNoise, p * 0.045 + 0.37).r * 0.85 + patches * 0.15) * uWet * top * (1.0 - gPaint);
   col *= mix(1.0, 0.55, uWet) * (1.0 - 0.3 * gPuddle);
   gRough = mix(gRough, mix(0.32, 0.04, gPuddle / max(uWet, 0.001)), uWet);
   diffuseColor.rgb = col;
