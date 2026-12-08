@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMetres, parseOverpass, parsePart, slimElements } from './osm';
+import { buildOverpassQuery, parseMetres, parseOverpass, parsePart, slimElements } from './osm';
 import { buildingGeometry } from '../render/geometry';
 import { applyEdits } from '../project/edits';
 import * as THREE from 'three';
@@ -16,6 +16,14 @@ const way = (id: number, x0: number, y0: number, x1: number, y1: number, tags: R
 };
 
 describe('building parts (Simple 3D Buildings)', () => {
+  it('is in the live, pack and tile queries', () => {
+    for (const part of ['core', 'all'] as const) {
+      const q = buildOverpassQuery(C, 500, part, part === 'all' ? [41.87, -87.64, 41.88, -87.62] : undefined);
+      expect(q).toContain('way["building:part"]');
+      expect(q).toContain('node["man_made"~"^(mast|antenna)$"]["height"]');
+    }
+  });
+
   it('validates lengths', () => {
     expect(parseMetres('120')).toBe(120);
     expect(parseMetres(' 12.5 m')).toBe(12.5);
