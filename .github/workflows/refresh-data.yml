@@ -1,0 +1,47 @@
+name: Refresh city data
+# Quarterly, not monthly: each full refresh adds ~25 MB to git history.
+# GitHub disables schedules after 60 days without repository activity; re-enable it in the Actions tab.
+on:
+  schedule:
+    - cron: '17 3 1 */3 *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: refresh-data
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # A failed city or tile keeps its old file, so commit whatever did refresh.
+      - run: npx tsx scripts/build-city-packs.ts
+        continue-on-error: true
+        timeout-minutes: 60
+      # shortcut: one sequential pass; if 192 tiles outgrow the timeout, split into a matrix by city.
+      - run: npx tsx scripts/build-city-tiles.ts 2
+        continue-on-error: true
+        timeout-minutes: 270
+        env:
+          REFRESH: '1'
+      - run: npm test
+      - name: Commit and deploy
+        run: |
+          git add public/packs public/tiles
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'data: scheduled refresh of city packs and tiles'
+          git pull --rebase
+          git push
+          # pushes made with GITHUB_TOKEN don't trigger other workflows
+          gh workflow run pages.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
