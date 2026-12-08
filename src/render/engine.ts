@@ -18,7 +18,7 @@ import { AGENT_KINDS, signalPhase, simSignature, type AgentInfo, type AgentKind,
 export type { AgentInfo };
 import { agentGeometry, buildingColor, buildingGeometry, offsetLine, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, trimLine, v3, type BuildingStyle } from './geometry';
 import { makeEnvironment } from './environment';
-import { idHash, makeAgentMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, trainGeometry, variantIndex, type ModelKey } from './models';
+import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, SIGNAL_LENS_Y, signalHousingGeometry, signalLensGeometry, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
 import { PRESETS, resolveQuality, type Quality, type QualitySetting } from './quality';
 import { pickMode, ToolController, type Tool, type ZoneOptions } from './tools';
 import { ZONE_COLORS } from './palette';
@@ -174,6 +174,7 @@ const POLE_GEO = new THREE.CylinderGeometry(0.07, 0.1, 6.5, 5).translate(0, 3.25
 const LAMP_GEO = new THREE.BoxGeometry(0.5, 0.18, 1.1).translate(0, 6.4, 0.55);
 const UNIT_GEO = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 const STRIPE_GEO = new THREE.BoxGeometry(0.55, 0.05, 3);
+let lampHQ: ReturnType<typeof lampGeometry> | undefined; // curved-arm lamps on Medium/High (shared, never disposed)
 const POLE_MAT = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.6 });
 const LAMP_MAT = new THREE.MeshBasicMaterial({ color: 0x55585e });
 const UNIT_MAT = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.8 });
@@ -286,9 +287,14 @@ export class Engine implements WorldRenderer {
   private undergroundGroup = new THREE.Group();
   private groundMats: THREE.Material[] = [];
   private treeMesh?: THREE.Object3D;
+  /** Tree level of detail: source matrices/colours per species, split between a far and a near mesh. */
+  private treeLod: { far: THREE.InstancedMesh; near: THREE.InstancedMesh; m: Float32Array; c: Float32Array }[] = [];
+  private treeCam = new THREE.Vector3(1e9, 0, 0);
   private trafficT = 0;
   private signalPoles?: THREE.InstancedMesh;
   private signalLights?: THREE.InstancedMesh;
+  private signalHousing?: THREE.InstancedMesh;
+  private signalBase: THREE.Matrix4[] = [];
   private crosswalks?: THREE.InstancedMesh;
   private raycaster = new THREE.Raycaster();
   private down?: { x: number; y: number; t: number };
@@ -888,8 +894,9 @@ export class Engine implements WorldRenderer {
       }
       const pick = new PickMesh(items, this.flatMat);
       if (lights.length) {
-        const poles = new THREE.InstancedMesh(POLE_GEO, POLE_MAT, lights.length);
-        const lamps = new THREE.InstancedMesh(LAMP_GEO, LAMP_MAT, lights.length);
+        const hq = q === 'low' ? undefined : (lampHQ ??= lampGeometry());
+        const poles = new THREE.InstancedMesh(hq?.pole ?? POLE_GEO, POLE_MAT, lights.length);
+        const lamps = new THREE.InstancedMesh(hq?.head ?? LAMP_GEO, LAMP_MAT, lights.length);
         lights.forEach(([x, y, ang], k) => {
           this.tmpM.makeRotationY(ang).setPosition(x, this.hp([x, y]) + lift, -y);
           poles.setMatrixAt(k, this.tmpM);
@@ -947,6 +954,17 @@ export class Engine implements WorldRenderer {
           const conifer = trees.filter((tr) => jit(tr.p[1], tr.p[0]) < 0.3);
           const leafy = trees.filter((tr) => jit(tr.p[1], tr.p[0]) >= 0.3);
           const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+          this.treeLod = [];
+          this.treeCam.set(1e9, 0, 0);
+          let nearMat: THREE.Material | undefined;
+          if (PRESETS[q].agentDetail) {
+            const nm = makeAgentMaterial({ night: this.night, time: this.agentTime });
+            nm.map = leafTexture();
+            nm.alphaTest = 0.5;
+            nm.alphaToCoverage = q === 'high';
+            nm.side = THREE.DoubleSide;
+            nearMat = nm;
+          }
           const greens = [0x5f8f4e, 0x6f9a52, 0x55804a, 0x7da35a, 0x4f7a45];
           const sc = new THREE.Vector3();
           const group = new THREE.Group();
@@ -962,6 +980,16 @@ export class Engine implements WorldRenderer {
             });
             tm.castShadow = shadows;
             group.add(tm);
+            if (nearMat) {
+              // detailed trees near the camera: cullChunks moves instances between the two meshes as the camera travels
+              const near = new THREE.InstancedMesh(treeGeometry(geo === 'tree' ? 'leafy' : 'conifer'), nearMat, Math.min(list.length, 2500));
+              near.setColorAt(0, this.tmpC);
+              near.count = 0;
+              near.castShadow = shadows;
+              near.receiveShadow = shadows;
+              group.add(near);
+              this.treeLod.push({ far: tm, near, m: (tm.instanceMatrix.array as Float32Array).slice(), c: (tm.instanceColor!.array as Float32Array).slice() });
+            }
           }
           this.treeMesh = group;
           treesG.add(group);
@@ -1279,7 +1307,7 @@ export class Engine implements WorldRenderer {
   }
 
   private buildSignals() {
-    for (const m of [this.signalPoles, this.signalLights]) {
+    for (const m of [this.signalPoles, this.signalLights, this.signalHousing]) {
       if (!m) continue;
       this.scene.remove(m);
       m.geometry.dispose();
@@ -1288,20 +1316,28 @@ export class Engine implements WorldRenderer {
       this.scene.remove(this.crosswalks);
       this.crosswalks.dispose();
     }
-    this.signalPoles = this.signalLights = this.crosswalks = undefined;
+    this.signalPoles = this.signalLights = this.signalHousing = this.crosswalks = undefined;
     const heads = this.sim?.info.signals ?? [];
     if (!heads.length) return;
     const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.12, 4.6, 6).translate(0, 2.3, 0), new THREE.MeshStandardMaterial({ color: 0x3a3f46 }), heads.length);
-    const lights = new THREE.InstancedMesh(new THREE.BoxGeometry(0.45, 1.1, 0.35).translate(0, 4.9, 0), new THREE.MeshBasicMaterial(), heads.length);
+    // Low: one box lit in the signal colour; Medium/High: a dark housing with the lit lens moved to its slot
+    const detailed = this.quality !== 'low';
+    const lights = new THREE.InstancedMesh(detailed ? signalLensGeometry() : new THREE.BoxGeometry(0.45, 1.1, 0.35).translate(0, 4.9, 0), new THREE.MeshBasicMaterial(), heads.length);
+    const housing = detailed ? new THREE.InstancedMesh(signalHousingGeometry(), new THREE.MeshStandardMaterial({ color: 0x23272c, roughness: 0.6 }), heads.length) : undefined;
+    this.signalBase = [];
     heads.forEach((h, i) => {
       this.tmpM.makeRotationY(Math.atan2(h.hx, -h.hy)).setPosition(h.x, this.h(h.x, h.y) + this.lift, -h.y);
       poles.setMatrixAt(i, this.tmpM);
       lights.setMatrixAt(i, this.tmpM);
+      housing?.setMatrixAt(i, this.tmpM);
+      if (detailed) this.signalBase.push(this.tmpM.clone());
       lights.setColorAt(i, this.tmpC.setHex(0x22dd66));
     });
     this.signalPoles = poles;
     this.signalLights = lights;
+    this.signalHousing = housing;
     this.scene.add(poles, lights);
+    if (housing) this.scene.add(housing);
     // zebra crossings across each signalled approach, a few metres before the junction
     const stripes: THREE.Matrix4[] = [];
     const seen = new Set<string>();
@@ -1333,8 +1369,11 @@ export class Engine implements WorldRenderer {
     heads.forEach((h, i) => {
       const st = signalPhase(t, h.offset, h.group);
       m.setColorAt(i, this.tmpC.setHex(st === 'green' ? 0x22dd66 : st === 'yellow' ? 0xffc21a : 0xff3b30));
+      const base = this.signalBase[i];
+      if (base) m.setMatrixAt(i, this.tmpM.makeTranslation(0, SIGNAL_LENS_Y[st], 0).premultiply(base));
     });
     if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    if (this.signalBase.length) m.instanceMatrix.needsUpdate = true;
   }
 
   // ---------- city ring (context tiles) ----------
@@ -1456,6 +1495,7 @@ export class Engine implements WorldRenderer {
         m.visible = cam.distanceTo(bs.center) - bs.radius < farCtx;
       }
     }
+    this.splitTrees();
     for (const store of [this.buildingChunks, this.roadChunks]) {
       for (const c of store.values()) {
         const g = c.pick.mesh.geometry;
@@ -1464,6 +1504,39 @@ export class Engine implements WorldRenderer {
         const d = cam.distanceTo(bs.center) - bs.radius;
         c.pick.mesh.visible = d < far;
         for (const ch of c.pick.mesh.children) if (ch.userData.detail) ch.visible = d < nearDetail;
+      }
+    }
+  }
+
+  /** Move trees within the detail range into the detailed mesh (only after the camera travels a little). */
+  private splitTrees() {
+    const R = PRESETS[this.quality].agentDetail * 1.3;
+    const cam = this.camera.position;
+    if (!this.treeLod.length || cam.distanceToSquared(this.treeCam) < 100) return;
+    this.treeCam.copy(cam);
+    for (const t of this.treeLod) {
+      const fm = t.far.instanceMatrix.array as Float32Array;
+      const nm = t.near.instanceMatrix.array as Float32Array;
+      const fc = t.far.instanceColor!.array as Float32Array;
+      const nc = t.near.instanceColor!.array as Float32Array;
+      const cap = nm.length / 16;
+      let nf = 0;
+      let nn = 0;
+      for (let i = 0; i < t.m.length / 16; i++) {
+        const dx = t.m[i * 16 + 12] - cam.x;
+        const dy = t.m[i * 16 + 13] - cam.y;
+        const dz = t.m[i * 16 + 14] - cam.z;
+        const near = nn < cap && dx * dx + dy * dy + dz * dz < R * R;
+        const j = near ? nn++ : nf++;
+        (near ? nm : fm).set(t.m.subarray(i * 16, i * 16 + 16), j * 16);
+        (near ? nc : fc).set(t.c.subarray(i * 3, i * 3 + 3), j * 3);
+      }
+      t.far.count = nf;
+      t.near.count = nn;
+      for (const m of [t.far, t.near]) {
+        m.instanceMatrix.needsUpdate = true;
+        m.instanceColor!.needsUpdate = true;
+        m.computeBoundingSphere();
       }
     }
   }

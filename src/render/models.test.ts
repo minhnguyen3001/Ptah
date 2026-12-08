@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AGENT_KINDS } from '../sim/simulation';
-import { NEAR_MODELS, nearGeometry, trainGeometry, variantIndex, type ModelKey } from './models';
+import { NEAR_MODELS, nearGeometry, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
 
 const keys = [...new Set(Object.values(NEAR_MODELS).flat())] as ModelKey[];
 
@@ -47,5 +47,22 @@ describe('detailed agent models', () => {
     const g = trainGeometry();
     g.computeBoundingBox();
     expect(g.boundingBox!.max.z - g.boundingBox!.min.z).toBeLessThanOrEqual(1.0001);
+  });
+
+  it('detailed trees stay within budget and their lumpy canopies stay closed (no cracks between faces)', () => {
+    for (const k of ['leafy', 'conifer'] as const) {
+      const g = treeGeometry(k);
+      const tris = g.getAttribute('position').count / 3;
+      expect(tris, k).toBeLessThan(1400);
+      // every canopy vertex position appears in more than one triangle: displacement is keyed by position
+      const pos = g.getAttribute('position');
+      const seen = new Map<string, number>();
+      for (let i = 0; i < pos.count; i++) {
+        const key = `${pos.getX(i).toFixed(4)},${pos.getY(i).toFixed(4)},${pos.getZ(i).toFixed(4)}`;
+        seen.set(key, (seen.get(key) ?? 0) + 1);
+      }
+      const lonely = [...seen.values()].filter((n) => n === 1).length;
+      expect(lonely / seen.size).toBeLessThan(0.05);
+    }
   });
 });
