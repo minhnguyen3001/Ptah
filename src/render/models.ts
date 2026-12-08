@@ -104,9 +104,18 @@ function contactShadow(w: number, l: number): THREE.BufferGeometry {
   return p;
 }
 
-function finish(body: THREE.BufferGeometry[], shadowW: number, shadowL: number): THREE.BufferGeometry {
+/** Headlight spill on the road ahead (geometry group 2, additive, only visible after dark). */
+function beam(w: number, z0: number, len = 10): THREE.BufferGeometry {
+  const p = part(new THREE.PlaneGeometry(w, len).rotateX(-Math.PI / 2).translate(0, 0.04, z0 + len / 2), 0xffffff);
+  const pos = p.attributes.position;
+  const uv = p.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / w + 0.5, (pos.getZ(i) - z0) / len);
+  return p;
+}
+
+function finish(body: THREE.BufferGeometry[], shadowW: number, shadowL: number, lights?: THREE.BufferGeometry): THREE.BufferGeometry {
   const solid = mergeGeometries(body)!;
-  const g = mergeGeometries([solid, contactShadow(shadowW, shadowL)], true)!;
+  const g = mergeGeometries(lights ? [solid, contactShadow(shadowW, shadowL), lights] : [solid, contactShadow(shadowW, shadowL)], true)!;
   for (const b of body) b.dispose();
   solid.dispose();
   return g;
@@ -149,7 +158,7 @@ function car(s: CarSpec, extra: THREE.BufferGeometry[] = []): THREE.BufferGeomet
     ...wheels(zw, s.W / 2 - 0.13, s.r, 0.24),
     ...extra,
   ];
-  return finish(parts, s.W + 0.5, s.L + 0.6);
+  return finish(parts, s.W + 0.5, s.L + 0.6, beam(s.W * 2.4, hl - 0.2));
 }
 
 /** One-box van / ambulance: tall body, short sloped nose. */
@@ -177,7 +186,7 @@ function van(L: number, W: number, H: number, extra: THREE.BufferGeometry[] = []
     ]),
     ...wheels(zw, W / 2 - 0.15, r, 0.26),
     ...extra,
-  ], W + 0.5, L + 0.6);
+  ], W + 0.5, L + 0.6, beam(W * 2.4, hl - 0.2));
 }
 
 function truck(): THREE.BufferGeometry {
@@ -199,7 +208,7 @@ function truck(): THREE.BufferGeometry {
       part(box(0.07, 0.35, 0.2, sx * (W / 2 + 0.12), 2.3, 3.9), C.plastic, PLASTIC),
     ]),
     ...wheels(zw, 1.0, 0.5, 0.38),
-  ], 3.0, 9.2);
+  ], 3.0, 9.2, beam(5.5, 4.1, 12));
 }
 
 function bus(): THREE.BufferGeometry {
@@ -223,7 +232,7 @@ function bus(): THREE.BufferGeometry {
     ...wheels(zw, W / 2 - 0.2, 0.5, 0.34),
   ];
   for (let z = -5.2; z < 5.3; z += 1.45) parts.push(part(box(W + 0.05, 1.15, 0.12, 0, 1.95, z), 0xffffff, PAINT)); // window pillars
-  return finish(parts, W + 0.5, 12.6);
+  return finish(parts, W + 0.5, 12.6, beam(5.8, 5.8, 12));
 }
 
 // People: legs swing from the hip, arms from the shoulder, in opposite phase.
@@ -303,7 +312,7 @@ function motorcycle(): THREE.BufferGeometry {
   out.push(...rider);
   out.push(part(new THREE.SphereGeometry(0.15, 8, 6).translate(0, 1.69, -0.27), 0xffffff, PAINT));
   for (const sx of [-1, 1]) out.push(part(new THREE.CylinderGeometry(0.075, 0.06, 0.64, 6).rotateX(-0.59).translate(sx * 0.19, 0.72, -0.28), 0, { g: 2, r: 0.85 }));
-  return finish(out, 0.9, 2.3);
+  return finish(out, 0.9, 2.3, beam(2.4, 0.8, 7));
 }
 
 /** Metro / tram car, 1 m long (scaled along z by the car length), so details are fractions of the length. */
@@ -515,6 +524,28 @@ export function makeAgentMaterial(u: { night: { value: number }; time: { value: 
   return mat;
 }
 
+let beamTex: THREE.Texture | undefined;
+/** Warm additive fan of headlight on the road; the caller sets opacity from darkness. */
+export function makeBeamMaterial(): THREE.MeshBasicMaterial {
+  if (!beamTex) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const x = c.getContext('2d')!;
+    x.fillStyle = '#000';
+    x.fillRect(0, 0, 64, 64);
+    x.translate(32, 64);
+    x.scale(0.8, 1.6);
+    const g = x.createRadialGradient(0, 0, 2, 0, 0, 40);
+    g.addColorStop(0, 'rgb(230,230,230)');
+    g.addColorStop(0.35, 'rgb(115,115,115)');
+    g.addColorStop(1, 'rgb(0,0,0)');
+    x.fillStyle = g;
+    x.fillRect(-60, -60, 120, 60);
+    beamTex = new THREE.CanvasTexture(c);
+  }
+  return new THREE.MeshBasicMaterial({ color: 0xfff0d0, alphaMap: beamTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+}
+
 let shadowTex: THREE.Texture | undefined;
 /** Soft dark blob under detailed agents, so they sit on the road instead of floating. */
 export function makeContactShadowMaterial(): THREE.MeshBasicMaterial {
@@ -522,10 +553,12 @@ export function makeContactShadowMaterial(): THREE.MeshBasicMaterial {
     const c = document.createElement('canvas');
     c.width = c.height = 64;
     const x = c.getContext('2d')!;
+    x.fillStyle = '#000';
+    x.fillRect(0, 0, 64, 64);
     const g = x.createRadialGradient(32, 32, 4, 32, 32, 32);
-    g.addColorStop(0, 'rgba(0,0,0,1)');
-    g.addColorStop(0.55, 'rgba(0,0,0,0.75)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
+    g.addColorStop(0, 'rgb(255,255,255)');
+    g.addColorStop(0.55, 'rgb(191,191,191)');
+    g.addColorStop(1, 'rgb(0,0,0)');
     x.fillStyle = g;
     x.fillRect(0, 0, 64, 64);
     shadowTex = new THREE.CanvasTexture(c);

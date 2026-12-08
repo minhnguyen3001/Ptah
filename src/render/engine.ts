@@ -18,7 +18,8 @@ import { AGENT_KINDS, signalPhase, simSignature, type AgentInfo, type AgentKind,
 export type { AgentInfo };
 import { agentGeometry, buildingColor, buildingGeometry, offsetLine, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, trimLine, v3, type BuildingStyle } from './geometry';
 import { makeEnvironment } from './environment';
-import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, SIGNAL_LENS_Y, signalHousingGeometry, signalLensGeometry, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
+import { makeLightPoolMaterial, makeRoadMaterial } from './materials';
+import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeBeamMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, SIGNAL_LENS_Y, signalHousingGeometry, signalLensGeometry, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
 import { PRESETS, resolveQuality, type Quality, type QualitySetting } from './quality';
 import { pickMode, ToolController, type Tool, type ZoneOptions } from './tools';
 import { ZONE_COLORS } from './palette';
@@ -174,6 +175,7 @@ const POLE_GEO = new THREE.CylinderGeometry(0.07, 0.1, 6.5, 5).translate(0, 3.25
 const LAMP_GEO = new THREE.BoxGeometry(0.5, 0.18, 1.1).translate(0, 6.4, 0.55);
 const UNIT_GEO = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 const STRIPE_GEO = new THREE.BoxGeometry(0.55, 0.05, 3);
+const POOL_GEO = new THREE.PlaneGeometry(11, 11).rotateX(-Math.PI / 2).translate(0, 0.3, 1.6);
 let lampHQ: ReturnType<typeof lampGeometry> | undefined; // curved-arm lamps on Medium/High (shared, never disposed)
 const POLE_MAT = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.6 });
 const LAMP_MAT = new THREE.MeshBasicMaterial({ color: 0x55585e });
@@ -244,6 +246,12 @@ export class Engine implements WorldRenderer {
   /** Reflective materials (paint, glass): their environment reflections dim after dark. */
   private envMats: THREE.MeshStandardMaterial[] = [];
   private env: THREE.Texture | null = null;
+  private envGrey: THREE.Texture | null = null; // overcast sky, for rain, snow and fog
+  /** Medium/High: streets get grain and turn glossy in rain; lamps throw light pools and vehicles headlight spill after dark. */
+  private wet = { value: 0 };
+  private roadMat?: THREE.MeshStandardMaterial;
+  private poolMat?: THREE.MeshBasicMaterial;
+  private beamMat?: THREE.MeshBasicMaterial;
   private trainMesh: THREE.InstancedMesh;
   private lightbars: THREE.InstancedMesh;
   private highlight?: THREE.Object3D;
@@ -395,11 +403,17 @@ export class Engine implements WorldRenderer {
       this.agentSlots[k] = m.userData.slots = [];
       this.scene.add(m);
     }
-    if (preset.agentDetail) this.env = makeEnvironment(this.renderer);
+    if (preset.agentDetail) {
+      this.env = makeEnvironment(this.renderer);
+      this.envGrey = makeEnvironment(this.renderer, true);
+    }
     const agentMat2 = preset.agentDetail ? makeAgentMaterial({ night: this.night, time: this.agentTime }, this.env) : null;
     if (agentMat2) this.envMats.push(agentMat2);
     if (agentMat2) {
-      const mats = [agentMat2, makeContactShadowMaterial()];
+      this.roadMat = makeRoadMaterial(this.wet, this.envGrey); // roads only reflect when wet, under grey skies
+      this.poolMat = makeLightPoolMaterial();
+      this.beamMat = makeBeamMaterial();
+      const mats = [agentMat2, makeContactShadowMaterial(), this.beamMat];
       const built = new Map<ModelKey, THREE.InstancedMesh>();
       for (const k of AGENT_KINDS) {
         this.nearByKind[k] = NEAR_MODELS[k].map((key) => {
@@ -576,6 +590,7 @@ export class Engine implements WorldRenderer {
       m.geometry?.dispose();
     });
     this.env?.dispose();
+    this.envGrey?.dispose();
     this.renderer.dispose();
     c.remove();
   }
@@ -892,7 +907,7 @@ export class Engine implements WorldRenderer {
           }
         }
       }
-      const pick = new PickMesh(items, this.flatMat);
+      const pick = new PickMesh(items, this.roadMat ?? this.flatMat);
       if (lights.length) {
         const hq = q === 'low' ? undefined : (lampHQ ??= lampGeometry());
         const poles = new THREE.InstancedMesh(hq?.pole ?? POLE_GEO, POLE_MAT, lights.length);
@@ -904,6 +919,15 @@ export class Engine implements WorldRenderer {
         });
         poles.userData.detail = lamps.userData.detail = true;
         pick.mesh.add(poles, lamps);
+        if (this.poolMat) {
+          const pools = new THREE.InstancedMesh(POOL_GEO, this.poolMat, lights.length);
+          for (let k = 0; k < lights.length; k++) {
+            poles.getMatrixAt(k, this.tmpM);
+            pools.setMatrixAt(k, this.tmpM);
+          }
+          pools.userData.detail = true;
+          pick.mesh.add(pools);
+        }
       }
       pick.mesh.receiveShadow = shadows;
       pick.mesh.userData.pick = 'road';
@@ -1809,7 +1833,23 @@ export class Engine implements WorldRenderer {
     this.hemi.intensity = 0.85 + 0.15 * day;
     this.hemi.color.setHex(0x8fa6d6).lerp(HEMI_DAY, day);
     this.night.value = 1 - day;
-    for (const m of this.envMats) m.envMapIntensity = 0.12 + 0.88 * day;
+    const envNow = this.weather === 'clear' ? this.env : this.envGrey;
+    for (const m of this.envMats) {
+      m.envMapIntensity = 0.12 + 0.88 * day;
+      m.envMap = envNow;
+    }
+    const wetTarget = this.weather === 'rain' ? 1 : 0;
+    this.wet.value += Math.sign(wetTarget - this.wet.value) * Math.min(0.01, Math.abs(wetTarget - this.wet.value));
+    if (this.roadMat) this.roadMat.envMapIntensity = this.wet.value * (0.4 + 1.4 * day);
+    const dark = Math.min(1, (1 - day) * 1.4);
+    if (this.poolMat) {
+      this.poolMat.opacity = dark * (0.22 + 0.2 * this.wet.value);
+      this.poolMat.visible = dark > 0.02;
+    }
+    if (this.beamMat) {
+      this.beamMat.opacity = dark * 0.4;
+      this.beamMat.visible = dark > 0.02;
+    }
     const g = (mu: number, w: number) => Math.exp(-(((h - mu + 36) % 24 - 12) ** 2) / (2 * w * w));
     this.lit.value = Math.min(0.6, 0.1 + 0.42 * g(20.5, 2.6) + 0.18 * g(7, 1.2));
     LAMP_MAT.color.setHex(0x55585e).lerp(LAMP_ON, Math.min(1, (1 - day) * 1.4));
@@ -1945,7 +1985,8 @@ export class Engine implements WorldRenderer {
         }
       }
     }
-    const hit = targets.length ? this.raycaster.intersectObjects(targets, false)[0] : undefined;
+    // agents are picked by their bodies only, not their contact shadow or headlight spill
+    const hit = targets.length ? this.raycaster.intersectObjects(targets, false).find((x) => !(x.object instanceof THREE.InstancedMesh && (x.face?.materialIndex ?? 0) > 0)) : undefined;
     if (!hit || hit.distance > groundT) {
       if (!Number.isFinite(groundT)) return null;
       const gp = ray.at(groundT, new THREE.Vector3());
