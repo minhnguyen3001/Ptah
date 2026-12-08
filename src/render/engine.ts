@@ -1760,12 +1760,13 @@ export class Engine implements WorldRenderer {
     this.hemi.intensity = 0.85 + 0.15 * day;
     this.hemi.color.setHex(0x8fa6d6).lerp(HEMI_DAY, day);
     this.night.value = 1 - day;
-    // photographed sky: its light already dims with the hour, so reflections keep full intensity
     const look = this.look?.update(elev, az, this.weather !== 'clear', performance.now()) ? this.look.env : null;
     if (this.weather !== 'clear' && this.env && !this.envGrey && !look) this.envGrey = makeEnvironment(this.renderer, true);
     const envNow = look ?? (this.weather === 'clear' ? this.env : this.envGrey);
     for (const m of this.envMats) {
-      m.envMapIntensity = look ? 1 : 0.12 + 0.88 * day;
+      // dimmed after dark even with the photographed sky: its night light is lifted for readability, and a calm
+      // mirror at grazing angles returns nearly all of it, so lakes glowed white
+      m.envMapIntensity = 0.12 + 0.88 * day;
       m.envMap = envNow;
     }
     const wetTarget = this.weather === 'rain' ? 1 : 0;
