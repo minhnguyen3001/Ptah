@@ -16,9 +16,10 @@ import type { AgentView } from '../sim/protocol';
 import { AGENT_KINDS, signalPhase, simSignature, type AgentInfo, type AgentKind, type CityEvent, type SimParams, type SimStats, type Weather } from '../sim/simulation';
 
 export type { AgentInfo };
-import { agentGeometry, buildingColor, buildingGeometry, offsetLine, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, trimLine, v3, type BuildingStyle } from './geometry';
+import { agentGeometry, buildingColor, buildingGeometry, tinted, offsetLine, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, trimLine, v3, type BuildingStyle } from './geometry';
 import { makeEnvironment } from './environment';
 import { lightWithSky, SkyLook } from './sky';
+import { loadFacadeTextures, makeBuildingMaterial, setFacadeTextures } from './facades';
 import { makeLightPoolMaterial, makeRoadMaterial } from './materials';
 import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeBeamMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, SIGNAL_LENS_Y, signalHousingGeometry, signalLensGeometry, STRIDE_SCALE, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
 import { PRESETS, resolveQuality, type Quality, type QualitySetting } from './quality';
@@ -387,7 +388,7 @@ export class Engine implements WorldRenderer {
       this.tween = undefined;
     });
 
-    this.buildingMat = this.makeBuildingMaterial();
+    this.buildingMat = makeBuildingMaterial({ night: this.night, lit: this.lit }, preset.agentDetail > 0);
     this.scene.add(this.hemi, this.sun, this.sun.target, this.worldGroup, this.transitGroup, this.metroGroup, this.draftGroup, this.undergroundGroup);
     this.sun.castShadow = preset.shadows;
     this.sun.shadow.bias = -0.0004;
@@ -486,6 +487,8 @@ export class Engine implements WorldRenderer {
     this.buildStatic();
     this.buildTransit();
     if (first) this.look?.start();
+    // facade textures stream in after the first frame; until then (or if they fail) facades stay procedural
+    if (first && PRESETS[this.quality].agentDetail) loadFacadeTextures().then((t) => !this.disposed && setFacadeTextures(this.buildingMat, t), () => {});
     if (first) this.flyTo(new THREE.Vector3(0, this.h(0, 0), 0), world.radius * 1.15, 0.9, true);
     this.refreshSelection();
   }
@@ -603,57 +606,6 @@ export class Engine implements WorldRenderer {
   }
 
   // ---------- scene construction ----------
-
-  private makeBuildingMaterial() {
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.04 });
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uNight = this.night;
-      shader.uniforms.uLit = this.lit;
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aWall;\nattribute vec2 aFacade;\nvarying float vWall;\nvarying vec2 vFacade;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWall = aWall;\nvFacade = aFacade;');
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uNight;\nuniform float uLit;\nvarying float vWall;\nvarying vec2 vFacade;')
-        .replace(
-          '#include <color_fragment>',
-          `#include <color_fragment>
-          float gLit = 0.0;
-          if (vWall > 1.5 && vWall < 2.5) {
-            // glass curtain wall: tinted glass, thin mullions, floor bands
-            vec2 cell = vec2(vFacade.x / 1.6, vFacade.y / 3.6);
-            vec2 f = fract(cell);
-            float fade = 1.0 - smoothstep(0.25, 0.7, max(fwidth(cell.x), fwidth(cell.y)));
-            float mull = max(step(0.92, f.x), step(0.9, f.y)) * fade;
-            // dark mapped facades (OSM building:colour) get dark glass; the land-use palette is all light, so it is unchanged
-            vec3 glass = mix(vec3(0.32, 0.44, 0.56), vec3(0.62, 0.74, 0.84), smoothstep(0.0, 140.0, vFacade.y)) * mix(0.3, 1.0, smoothstep(0.1, 0.55, dot(diffuseColor.rgb, vec3(0.3333))));
-            diffuseColor.rgb = mix(mix(diffuseColor.rgb, glass, 0.72), vec3(0.82, 0.85, 0.88), mull * 0.6);
-            float r = fract(sin(dot(floor(cell * vec2(0.5, 1.0)) + vColor.rg * 97.0, vec2(12.9898, 78.233))) * 43758.5453);
-            // far away, single windows alias into static; blend to their average glow instead
-            gLit = mix(uLit * 0.3, (1.0 - mull) * step(1.0 - uLit, r) * 0.8, fade);
-          } else if (vWall > 3.5 && vFacade.y < 4.2) {
-            // ground-floor shopfront: tall glass bays with thin frames, warm light after dark
-            vec2 cell = vec2(vFacade.x / 4.0, 0.0);
-            float fx = fract(cell.x);
-            float frame = step(0.94, fx) * (1.0 - smoothstep(0.3, 0.7, fwidth(cell.x)));
-            float glassBand = step(0.35, vFacade.y) * step(vFacade.y, 3.6);
-            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.22, 0.28, 0.33), vec3(0.15), frame), glassBand * 0.85);
-            gLit = glassBand * (1.0 - frame) * 0.9;
-          } else if (vWall > 0.5 && vWall != 2.0 && vWall != 3.0 && vFacade.y > 2.8) {
-            vec2 cell = vec2(vFacade.x / 3.4, (vFacade.y - 0.8) / 3.2);
-            vec2 f = fract(cell);
-            float rawWin = step(0.2, f.x) * step(f.x, 0.8) * step(0.3, f.y) * step(f.y, 0.85);
-            // fade the daytime window grid where it would alias into noise; lit windows stay as city lights
-            float fade = 1.0 - smoothstep(0.2, 0.55, max(fwidth(cell.x), fwidth(cell.y)));
-            float win = rawWin * fade;
-            float r = fract(sin(dot(floor(cell) + vColor.rg * 97.0, vec2(12.9898, 78.233))) * 43758.5453);
-            gLit = mix(uLit * 0.25, rawWin * step(1.0 - uLit, r), fade);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.21, 0.28), win * 0.45);
-          }`,
-        )
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.8, 0.48) * gLit * uNight * 1.1;');
-    };
-    return mat;
-  }
 
   private clearGroup(g: THREE.Group) {
     g.traverse((o) => {
@@ -1036,7 +988,7 @@ export class Engine implements WorldRenderer {
 
     const style: BuildingStyle = { highlightEstimated: this.layers.estimated, region: this.region?.id };
     this.syncChunks(this.buildingChunks, w.buildings, (b) => this.chunkKey(b.footprint[0]), [t, q, this.layers.estimated, this.region?.id], (list) => {
-      const pick = new PickMesh(list.map((b) => ({ id: b.id, geom: buildingGeometry(b, buildingColor(b, style), this.base(b)) })), this.buildingMat);
+      const pick = new PickMesh(list.map((b) => ({ id: b.id, geom: buildingGeometry(b, buildingColor(b, style), this.base(b), tinted(b, style)) })), this.buildingMat);
       // rooftop plant on large flat roofs (cheap instanced boxes, deterministic placement)
       const units: THREE.Matrix4[] = [];
       for (const b of list) {
