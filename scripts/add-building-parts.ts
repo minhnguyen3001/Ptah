@@ -5,6 +5,7 @@
  *
  *   npx tsx scripts/add-building-parts.ts           # packs
  *   npx tsx scripts/add-building-parts.ts --tiles   # packs, then tiles
+ *   npx tsx scripts/add-building-parts.ts --tiles "Chicago Loop"   # tiles of one city
  *
  * Data © OpenStreetMap contributors (ODbL).
  */
@@ -66,7 +67,8 @@ for (const entry of index) {
 }
 
 if (process.argv.includes('--tiles')) {
-  for (const entry of index) {
+  const only = process.argv.slice(2).find((a) => !a.startsWith('--'));
+  for (const entry of index.filter((e) => !only || e.name === only)) {
     const center = { lat: entry.lat, lon: entry.lon };
     const dir = `public/tiles/${packFile(center).replace('.json', '')}`;
     if (!existsSync(dir)) continue;
