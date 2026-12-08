@@ -228,7 +228,7 @@ export function makeBuildingMaterial(u: { night: { value: number }; lit: { value
           bool shop = (style == 4 || style == 2) && vFacade.y < 4.4;
           if (baked) {
             // glass in the facade photos reflects the sky
-            gMetal = (1.0 - tx.a) * 0.55;
+            gMetal = (1.0 - tx.a) * 0.35;
             int li = layer - ${FIRST_FACADE};
             vec2 grid = vec2(GRID_X[li], GRID_Y[li]);
             vec2 cell = floor(uv * grid);
