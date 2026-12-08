@@ -233,10 +233,10 @@ export class Surfaces {
     m.onBeforeCompile = (s) => {
       s.vertexShader = s.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec2 aUV; varying float vEdge;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = aUV.y + 3.0;');
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdge = aUV.y;');
       s.fragmentShader = s.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying float vEdge;')
-        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= 0.55 * pow(1.0 - clamp(vEdge / 6.0, 0.0, 1.0), 1.6);');
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= step(0.0, vEdge) * 0.55 * pow(1.0 - clamp(vEdge / 6.0, 0.0, 1.0), 1.6);');
     };
     m.customProgramCacheKey = () => 'shore1';
     return m;
