@@ -33,7 +33,9 @@ export function applyEdits(base: WorldData, edits: Edit[]): WorldData {
     switch (e.kind) {
       case 'setHeight': {
         const b = buildings.get(e.id);
-        if (b) buildings.set(e.id, { ...b, height: e.height, heightSource: 'user' });
+        // mapped parts stretch with the building so its shape keeps its proportions
+        const k = b ? e.height / b.height : 1;
+        if (b) buildings.set(e.id, { ...b, height: e.height, heightSource: 'user', parts: b.parts?.map((p) => ({ ...p, minHeight: p.minHeight * k, height: p.height * k, roofHeight: p.roofHeight * k })) });
         break;
       }
       case 'setUse': {

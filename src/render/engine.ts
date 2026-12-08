@@ -617,7 +617,8 @@ export class Engine implements WorldRenderer {
             vec2 f = fract(cell);
             float fade = 1.0 - smoothstep(0.25, 0.7, max(fwidth(cell.x), fwidth(cell.y)));
             float mull = max(step(0.92, f.x), step(0.9, f.y)) * fade;
-            vec3 glass = mix(vec3(0.32, 0.44, 0.56), vec3(0.62, 0.74, 0.84), smoothstep(0.0, 140.0, vFacade.y));
+            // dark mapped facades (OSM building:colour) get dark glass; the land-use palette is all light, so it is unchanged
+            vec3 glass = mix(vec3(0.32, 0.44, 0.56), vec3(0.62, 0.74, 0.84), smoothstep(0.0, 140.0, vFacade.y)) * mix(0.3, 1.0, smoothstep(0.1, 0.55, dot(diffuseColor.rgb, vec3(0.3333))));
             diffuseColor.rgb = mix(mix(diffuseColor.rgb, glass, 0.72), vec3(0.82, 0.85, 0.88), mull * 0.6);
             float r = fract(sin(dot(floor(cell * vec2(0.5, 1.0)) + vColor.rg * 97.0, vec2(12.9898, 78.233))) * 43758.5453);
             // far away, single windows alias into static; blend to their average glow instead
@@ -1033,7 +1034,7 @@ export class Engine implements WorldRenderer {
       const units: THREE.Matrix4[] = [];
       for (const b of list) {
         const area = Math.abs(signedArea(b.footprint));
-        if (area < 350 || b.height < 10 || pitchedRoof(b, b.footprint)) continue;
+        if (b.parts || area < 350 || b.height < 10 || pitchedRoof(b, b.footprint)) continue; // mapped shapes get no invented plant
         const c = centroid(b.footprint);
         const n = Math.min(3, Math.floor(area / 400) + 1);
         for (let k = 0; k < n; k++) {

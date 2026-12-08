@@ -30,65 +30,102 @@ const FACADES: Record<string, number[]> = {
   us: [0xb9a78f, 0x9b5b45, 0xd6cfc2], // siding, brick, render
 };
 
+/** How far mapped OSM colours pull away from the land-use colour (which stays faintly readable). */
+const MAPPED = 0.7;
+
 export function buildingColor(b: Building, style: BuildingStyle): THREE.Color {
   const c = new THREE.Color(b.origin === 'proposed' ? PROPOSED_COLOR : USE_COLORS[b.use]);
   const local = style.region ? FACADES[style.region] : undefined;
-  if (local && b.origin !== 'proposed' && (b.use === 'residential' || b.use === 'unknown')) c.lerp(new THREE.Color(local[Math.floor(hash01(b.id + 'f') * local.length)]), 0.4);
+  if (b.colour !== undefined && b.origin !== 'proposed') c.lerp(new THREE.Color(b.colour), MAPPED);
+  else if (local && b.origin !== 'proposed' && (b.use === 'residential' || b.use === 'unknown')) c.lerp(new THREE.Color(local[Math.floor(hash01(b.id + 'f') * local.length)]), 0.4);
   const j = hash01(b.id) * 0.12 - 0.06;
   c.offsetHSL(0, 0, j);
   if (style.highlightEstimated && b.heightSource === 'estimated') c.lerp(new THREE.Color(ESTIMATED_TINT), 0.55);
   return c;
 }
 
-/**
- * Extruded building: walls + flat roof, non-indexed so many can be merged into one draw call.
- * Attributes: aWall (1 = facade) and aFacade (meters along perimeter, meters up) drive the window shader.
- */
-export function buildingGeometry(b: Building, color: THREE.Color, base = 0): THREE.BufferGeometry {
-  let pts = b.footprint;
-  if (signedArea(pts) < 0) pts = [...pts].reverse();
-  const h = base + b.height;
-  const pos: number[] = [];
-  const nrm: number[] = [];
-  const col: number[] = [];
-  const wall: number[] = [];
-  const fac: number[] = [];
-  const roof = color.clone().multiplyScalar(0.82);
-  // facade style: 1 punched windows, 2 glass curtain wall (towers), 3 blank (industrial, parking)
-  const style = b.height > 40 && (b.use === 'office' || b.height > 70) ? 2
+/** Facade style: 1 punched windows, 2 glass curtain wall (towers), 3 blank (industrial, parking), 4 shops on the ground floor. */
+function facadeStyle(b: Building, height: number, glass?: boolean) {
+  return glass || (height > 40 && (b.use === 'office' || height > 70)) ? 2
     : b.use === 'industrial' || b.use === 'parking' ? 3
-    : b.use === 'commercial' || (b.height > 9 && b.use !== 'residential' && hash01(b.id + 's') < 0.4) ? 4 // shops on the ground floor
+    : b.use === 'commercial' || (height > 9 && b.use !== 'residential' && hash01(b.id + 's') < 0.4) ? 4
     : 1;
-  // Small rectangular houses get a pitched roof; flat-roofed masonry buildings get a parapet (walls rise past the roof)
-  const gable = pitchedRoof(b, pts);
-  const top = h + (!gable && (style === 1 || style === 4) && b.height >= 8 ? 0.9 : 0);
-  let u = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const [x1, y1] = pts[i];
-    const [x2, y2] = pts[(i + 1) % pts.length];
-    const len = Math.hypot(x2 - x1, y2 - y1);
-    if (len < 1e-3) continue;
-    const nx = (y2 - y1) / len;
-    const nz = (x2 - x1) / len;
-    const A = [x1, base, -y1], B = [x2, base, -y2], C = [x2, top, -y2], D = [x1, top, -y1];
-    const fa = [u, 0], fb = [u + len, 0], fc = [u + len, top - base], fd = [u, top - base];
-    for (const [p, f] of [[A, fa], [B, fb], [C, fc], [A, fa], [C, fc], [D, fd]] as const) {
-      pos.push(...p);
-      nrm.push(nx, 0, nz);
-      col.push(color.r, color.g, color.b);
-      wall.push(style);
-      fac.push(...f);
+}
+
+type P3 = [number, number, number];
+const P = (p: Vec2, y: number): P3 => [p[0], y, -p[1]];
+const ccw = (pts: Vec2[]) => (signedArea(pts) < 0 ? [...pts].reverse() : pts);
+const centroidOf = (pts: Vec2[]): Vec2 => [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
+
+/** Non-indexed triangle soup with the attributes the building shader reads. */
+class Shape {
+  pos: number[] = [];
+  nrm: number[] = [];
+  col: number[] = [];
+  wall: number[] = [];
+  fac: number[] = [];
+
+  /** Walls from y0 to y1; v0 = height above ground at y0, so window rows line up across stacked parts. */
+  walls(pts: Vec2[], y0: number, y1: number, v0: number, color: THREE.Color, style: number) {
+    let u = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [x1, z1] = pts[i];
+      const [x2, z2] = pts[(i + 1) % pts.length];
+      const len = Math.hypot(x2 - x1, z2 - z1);
+      if (len < 1e-3) continue;
+      const nx = (z2 - z1) / len;
+      const nz = (x2 - x1) / len;
+      const A = [x1, y0, -z1], B = [x2, y0, -z2], C = [x2, y1, -z2], D = [x1, y1, -z1];
+      const fa = [u, v0], fb = [u + len, v0], fc = [u + len, v0 + y1 - y0], fd = [u, v0 + y1 - y0];
+      for (const [p, f] of [[A, fa], [B, fb], [C, fc], [A, fa], [C, fc], [D, fd]] as const) {
+        this.pos.push(...p);
+        this.nrm.push(nx, 0, nz);
+        this.col.push(color.r, color.g, color.b);
+        this.wall.push(style);
+        this.fac.push(...f);
+      }
+      u += len;
     }
-    u += len;
   }
-  if (gable) {
-    const rc = new THREE.Color(hash01(b.id + 'r') < 0.5 ? 0x9c5a44 : 0x6b6f78).offsetHSL(0, 0, hash01(b.id) * 0.08 - 0.04);
-    const ridge = h + gable.rise;
-    const [a, bb, c, d] = gable.quad; // a-b and c-d are the long sides
+
+  /** A roof triangle, wound and lit facing up. */
+  tri(p1: P3, p2: P3, p3: P3, c: THREE.Color) {
+    const n = new THREE.Vector3(...p2).sub(new THREE.Vector3(...p1)).cross(new THREE.Vector3(...p3).sub(new THREE.Vector3(...p1))).normalize();
+    if (n.y < -1e-6) {
+      [p2, p3] = [p3, p2];
+      n.negate();
+    }
+    for (const q of [p1, p2, p3]) {
+      this.pos.push(...q);
+      this.nrm.push(n.x, n.y, n.z);
+      this.col.push(c.r, c.g, c.b);
+      this.wall.push(0);
+      this.fac.push(0, 0);
+    }
+  }
+
+  flat(pts: Vec2[], y: number, c: THREE.Color) {
+    const tris = THREE.ShapeUtils.triangulateShape(pts.map((p) => new THREE.Vector2(p[0], p[1])), []);
+    for (const t of tris) {
+      let [a, b2, cc] = t.map((i) => pts[i]);
+      if ((b2[0] - a[0]) * (cc[1] - a[1]) - (b2[1] - a[1]) * (cc[0] - a[0]) < 0) [b2, cc] = [cc, b2];
+      for (const p of [a, b2, cc]) {
+        this.pos.push(p[0], y, -p[1]);
+        this.nrm.push(0, 1, 0);
+        this.col.push(c.r, c.g, c.b);
+        this.wall.push(0);
+        this.fac.push(0, 0);
+      }
+    }
+  }
+
+  /** Pitched roof on a quad ordered long side first (a-b and c-d are the long sides). */
+  pitched(quad: [Vec2, Vec2, Vec2, Vec2], h: number, rise: number, hipped: boolean, rc: THREE.Color, wallColor: THREE.Color) {
+    const ridge = h + rise;
+    const [a, bb, c, d] = quad;
     let mid1: Vec2 = [(bb[0] + c[0]) / 2, (bb[1] + c[1]) / 2];
     let mid2: Vec2 = [(d[0] + a[0]) / 2, (d[1] + a[1]) / 2];
-    // hipped variant: pull the ridge in from both ends so the short ends slope too
-    const hipped = hash01(b.id + 'h') < 0.45;
+    // hipped: pull the ridge in from both ends so the short ends slope too
     if (hipped) {
       const len = Math.hypot(mid1[0] - mid2[0], mid1[1] - mid2[1]);
       const inset = Math.min(len * 0.45, Math.hypot(c[0] - bb[0], c[1] - bb[1]) / 2);
@@ -97,53 +134,106 @@ export function buildingGeometry(b: Building, color: THREE.Color, base = 0): THR
       mid1 = [mid1[0] - ux * inset, mid1[1] - uy * inset];
       mid2 = [mid2[0] + ux * inset, mid2[1] + uy * inset];
     }
-    const tri = (p1: [number, number, number], p2: [number, number, number], p3: [number, number, number], col: THREE.Color) => {
-      const n = new THREE.Vector3(...p2).sub(new THREE.Vector3(...p1)).cross(new THREE.Vector3(...p3).sub(new THREE.Vector3(...p1))).normalize();
-      if (n.y < -1e-6) [p2, p3] = [p3, p2];
-      const nn = new THREE.Vector3(...p2).sub(new THREE.Vector3(...p1)).cross(new THREE.Vector3(...p3).sub(new THREE.Vector3(...p1))).normalize();
-      for (const q of [p1, p2, p3]) {
-        pos.push(...q);
-        nrm.push(nn.x, nn.y, nn.z);
-        col3(col);
-        wall.push(0);
-        fac.push(0, 0);
-      }
-    };
-    const col3 = (c3: THREE.Color) => col.push(c3.r, c3.g, c3.b);
-    const P = (p: Vec2, y: number): [number, number, number] => [p[0], y, -p[1]];
-    // two slopes
-    tri(P(a, h), P(bb, h), P(mid1, ridge), rc);
-    tri(P(a, h), P(mid1, ridge), P(mid2, ridge), rc);
-    tri(P(c, h), P(d, h), P(mid2, ridge), rc);
-    tri(P(c, h), P(mid2, ridge), P(mid1, ridge), rc);
+    this.tri(P(a, h), P(bb, h), P(mid1, ridge), rc);
+    this.tri(P(a, h), P(mid1, ridge), P(mid2, ridge), rc);
+    this.tri(P(c, h), P(d, h), P(mid2, ridge), rc);
+    this.tri(P(c, h), P(mid2, ridge), P(mid1, ridge), rc);
     // ends: wall-coloured gables, or roof slopes when hipped
-    tri(P(bb, h), P(c, h), P(mid1, ridge), hipped ? rc : color);
-    tri(P(d, h), P(a, h), P(mid2, ridge), hipped ? rc : color);
-    return finish();
+    this.tri(P(bb, h), P(c, h), P(mid1, ridge), hipped ? rc : wallColor);
+    this.tri(P(d, h), P(a, h), P(mid2, ridge), hipped ? rc : wallColor);
   }
-  const tris = THREE.ShapeUtils.triangulateShape(pts.map((p) => new THREE.Vector2(p[0], p[1])), []);
-  for (const t of tris) {
-    let [a, b2, c] = t.map((i) => pts[i]);
-    if ((b2[0] - a[0]) * (c[1] - a[1]) - (b2[1] - a[1]) * (c[0] - a[0]) < 0) [b2, c] = [c, b2];
-    for (const p of [a, b2, c]) {
-      pos.push(p[0], h, -p[1]);
-      nrm.push(0, 1, 0);
-      col.push(roof.r, roof.g, roof.b);
-      wall.push(0);
-      fac.push(0, 0);
+
+  /** Pyramid (steps = 1) or dome (steps rings shrinking toward the centre on a quarter circle). */
+  spire(pts: Vec2[], h: number, rise: number, c: THREE.Color, steps: number) {
+    const [cx, cy] = centroidOf(pts);
+    const ring = (k: number): P3[] => {
+      const t = k / steps;
+      const s = steps > 1 ? Math.cos((t * Math.PI) / 2) : 1 - t;
+      const y = h + rise * (steps > 1 ? Math.sin((t * Math.PI) / 2) : t);
+      return pts.map(([x, z]) => P([cx + (x - cx) * s, cy + (z - cy) * s], y));
+    };
+    let lo = ring(0);
+    for (let k = 1; k <= steps; k++) {
+      const hi = ring(k);
+      for (let i = 0; i < pts.length; i++) {
+        const j = (i + 1) % pts.length;
+        this.tri(lo[i], lo[j], hi[j], c);
+        if (k < steps) this.tri(lo[i], hi[j], hi[i], c);
+      }
+      lo = hi;
     }
   }
-  return finish();
 
-  function finish() {
+  finish() {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.setAttribute('aWall', new THREE.Float32BufferAttribute(wall, 1));
-    g.setAttribute('aFacade', new THREE.Float32BufferAttribute(fac, 2));
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    g.setAttribute('aWall', new THREE.Float32BufferAttribute(this.wall, 1));
+    g.setAttribute('aFacade', new THREE.Float32BufferAttribute(this.fac, 2));
     return g;
   }
+}
+
+const MAST = new THREE.Color(0xc7cbd0);
+
+/**
+ * Extruded building: walls + roof, non-indexed so many can be merged into one draw call.
+ * Mapped OSM building:parts replace the outline. Attributes: aWall (facade style) and aFacade
+ * (meters along perimeter, meters up) drive the window shader.
+ */
+export function buildingGeometry(b: Building, color: THREE.Color, base = 0): THREE.BufferGeometry {
+  const S = new Shape();
+  if (b.parts) partsShape(S, b, color, base);
+  else outlineShape(S, b, color, base);
+  for (const m of b.masts ?? []) {
+    if (m.top < b.height + 1) continue; // the building was raised past it
+    const r = 0.8;
+    const sq: Vec2[] = [[m.p[0] - r, m.p[1] - r], [m.p[0] + r, m.p[1] - r], [m.p[0] + r, m.p[1] + r], [m.p[0] - r, m.p[1] + r]];
+    S.spire(sq, base + b.height, m.top - b.height, MAST, 1);
+  }
+  return S.finish();
+}
+
+function outlineShape(S: Shape, b: Building, color: THREE.Color, base: number) {
+  const pts = ccw(b.footprint);
+  const h = base + b.height;
+  const mappedRoof = b.roofColour !== undefined && b.origin !== 'proposed';
+  const roof = mappedRoof ? color.clone().lerp(new THREE.Color(b.roofColour), MAPPED) : color.clone().multiplyScalar(0.82);
+  const style = facadeStyle(b, b.height);
+  // Small rectangular houses get a pitched roof; flat-roofed masonry buildings get a parapet (walls rise past the roof)
+  const gable = pitchedRoof(b, pts);
+  const top = h + (!gable && (style === 1 || style === 4) && b.height >= 8 ? 0.9 : 0);
+  S.walls(pts, base, top, 0, color, style);
+  if (gable) {
+    const rc = mappedRoof ? roof : new THREE.Color(hash01(b.id + 'r') < 0.5 ? 0x9c5a44 : 0x6b6f78).offsetHSL(0, 0, hash01(b.id) * 0.08 - 0.04);
+    S.pitched(gable.quad, h, gable.rise, hash01(b.id + 'h') < 0.45, rc, color);
+  } else S.flat(pts, h, roof);
+}
+
+function partsShape(S: Shape, b: Building, color: THREE.Color, base: number) {
+  const real = b.origin !== 'proposed';
+  for (const part of b.parts!) {
+    const pts = ccw(part.footprint);
+    const c = real && part.colour !== undefined ? color.clone().lerp(new THREE.Color(part.colour), MAPPED) : color;
+    const roofHex = part.roofColour ?? b.roofColour;
+    const rc = real && roofHex !== undefined ? color.clone().lerp(new THREE.Color(roofHex), MAPPED) : c.clone().multiplyScalar(0.82);
+    const y0 = base + part.minHeight;
+    const y1 = base + part.height - part.roofHeight;
+    if (y1 - y0 > 0.05) S.walls(pts, y0, y1, part.minHeight, c, facadeStyle(b, part.height, part.glass));
+    const quad = part.roof === 'gabled' || part.roof === 'hipped' ? longSideFirst(pts) : null;
+    if (quad) S.pitched(quad, y1, part.roofHeight, part.roof === 'hipped', rc, c);
+    else if (part.roof === 'pyramidal') S.spire(pts, y1, part.roofHeight, rc, 1);
+    else if (part.roof === 'dome') S.spire(pts, y1, part.roofHeight, rc, 4);
+    else S.flat(pts, y1, rc);
+  }
+}
+
+/** A 4-point footprint reordered so its first side is a long one (null otherwise). */
+function longSideFirst(pts: Vec2[]): [Vec2, Vec2, Vec2, Vec2] | null {
+  if (pts.length !== 4) return null;
+  const L = (i: number) => Math.hypot(pts[(i + 1) % 4][0] - pts[i][0], pts[(i + 1) % 4][1] - pts[i][1]);
+  return (L(0) >= L(1) ? pts : [pts[1], pts[2], pts[3], pts[0]]) as [Vec2, Vec2, Vec2, Vec2];
 }
 
 /** Gable roof for low, small, near-rectangular residential/unknown buildings. Returns quad ordered long-side first. */
@@ -155,9 +245,7 @@ export function pitchedRoof(b: Building, pts: Vec2[]): { quad: [Vec2, Vec2, Vec2
   if (area > 450 || area < 25) return null;
   // near-rectangular: area close to product of adjacent sides
   if (Math.abs(area - L(0) * L(1)) / area > 0.15) return null;
-  const q = L(0) >= L(1) ? pts : [pts[1], pts[2], pts[3], pts[0]];
-  const short = Math.min(L(0), L(1));
-  return { quad: q as [Vec2, Vec2, Vec2, Vec2], rise: Math.min(4, short * 0.35) };
+  return { quad: longSideFirst(pts)!, rise: Math.min(4, Math.min(L(0), L(1)) * 0.35) };
 }
 
 export type Height = number | ((p: Vec2) => number);
