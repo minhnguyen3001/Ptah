@@ -1,4 +1,4 @@
-import type { Building, TransitLineSpec, Vec2, WorldData } from '../geo/types';
+import type { Building, Rail, RailRoute, TransitLineSpec, Vec2, WorldData } from '../geo/types';
 import { centroid, dist, hash01, makeSampler, polylineLength, rng, signedArea } from '../geo/util';
 import { LANE_WIDTH, RoadGraph, type GEdge } from './graph';
 import type { DemandProfile, RegionProfile, TravelMode } from './region';
@@ -103,9 +103,22 @@ interface Line {
 
 export type TrainLevel = 'ground' | 'elevated' | 'deck' | 'under';
 
-/** Distinct colours so mapped lines can be told apart (illustrative: OSM route colours aren't in the data packs). */
+/** Distinct (illustrative) colours so mapped lines without an official OSM route colour can be told apart. */
 const LINE_COLORS = [0x9b59b6, 0xe67e22, 0x2980b9, 0xc0392b, 0x27ae60, 0xd4ac0d, 0x16a5a5, 0xe84393];
 const METRO_GAP = 250; // metres between trains on one track (a simple block signal)
+
+/** The route covering most of a chain of track; shared track counts for less for each route on it. */
+function dominantRoute(rails: Rail[]): RailRoute | undefined {
+  const score = new Map<string, number>();
+  for (const r of rails) {
+    for (const route of r.routes ?? []) {
+      const key = JSON.stringify(route);
+      score.set(key, (score.get(key) ?? 0) + polylineLength(r.points) / r.routes!.length);
+    }
+  }
+  const best = [...score].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+  return best && (JSON.parse(best[0]) as RailRoute);
+}
 
 interface MetroTrain {
   line: number;
@@ -618,13 +631,14 @@ export class Simulation {
       for (const n of [r.nodes[0], r.nodes[r.nodes.length - 1]]) byEnd.set(n, [...(byEnd.get(n) ?? []), i]);
     });
     const used = new Set<number>();
-    const chains: { pts: Vec2[]; elevated: boolean; kind: string; underground: boolean }[] = [];
+    const chains: { pts: Vec2[]; elevated: boolean; kind: string; underground: boolean; route?: RailRoute }[] = [];
     segs.forEach((seg, i) => {
       if (used.has(i)) return;
       used.add(i);
       let nodes = [...seg.nodes];
       let pts = [...seg.points];
       let elevated = seg.elevated;
+      const parts = [seg];
       for (const atEnd of [true, false]) {
         for (;;) {
           const end = atEnd ? nodes[nodes.length - 1] : nodes[0];
@@ -632,6 +646,7 @@ export class Simulation {
           if (next === undefined) break;
           used.add(next);
           const s = segs[next];
+          parts.push(s);
           let sn = [...s.nodes];
           let sp = [...s.points];
           if ((atEnd && sn[0] !== end) || (!atEnd && sn[sn.length - 1] !== end)) {
@@ -648,7 +663,7 @@ export class Simulation {
           }
         }
       }
-      chains.push({ pts, elevated, kind: seg.kind, underground: seg.tunnel });
+      chains.push({ pts, elevated, kind: seg.kind, underground: seg.tunnel, route: dominantRoute(parts) });
     });
     const longest = (under: boolean) =>
       chains
@@ -676,7 +691,7 @@ export class Simulation {
     }
   }
 
-  private addRealLine(poly: Poly, l: { kind: string; elevated: boolean; underground: boolean }, stations: { p: Vec2; name?: string }[], n: number): boolean {
+  private addRealLine(poly: Poly, l: { kind: string; elevated: boolean; underground: boolean; route?: RailRoute }, stations: { p: Vec2; name?: string }[], n: number): boolean {
     const onLine: { s: number; p: Vec2; name?: string }[] = [];
     for (const st of stations) {
       let best = { s: 0, d: Infinity, p: st.p as Vec2 };
@@ -704,9 +719,11 @@ export class Simulation {
     const tram = l.kind === 'tram';
     const label = l.kind === 'subway' ? 'Subway' : tram ? 'Tram' : l.kind === 'light_rail' ? 'Light rail' : 'Rail';
     const ends = [kept[0].name, kept[kept.length - 1].name];
+    const ref = l.route?.ref;
+    const title = ref ? `${label} ${ref}` : label;
     this.transit.push({
-      id: `osm-rail-${n}`, name: ends[0] && ends[1] ? `${label}: ${ends[0]} – ${ends[1]}` : `${label} line ${n + 1}`,
-      mode: 'metro', color: tram ? 0x16a085 : l.kind === 'subway' || l.kind === 'light_rail' ? LINE_COLORS[n % LINE_COLORS.length] : 0x7f8c8d, generated: true, real: true,
+      id: `osm-rail-${n}`, name: ends[0] && ends[1] ? `${title}: ${ends[0]} – ${ends[1]}` : ref ? title : `${label} line ${n + 1}`,
+      mode: 'metro', color: l.route?.colour ?? (tram ? 0x16a085 : l.kind === 'subway' || l.kind === 'light_rail' ? LINE_COLORS[n % LINE_COLORS.length] : 0x7f8c8d), generated: true, real: true,
       stopSeq: [ids, [...ids].reverse()], poly: { ...poly, len: poly.len }, stationS: kept.map((k) => k.s), boardings: 0,
       level: l.underground ? 'under' : l.elevated ? 'elevated' : 'ground', cars: tram ? 2 : 4, carLen: tram ? 14 : 18,
     });
