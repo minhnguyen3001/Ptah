@@ -19,8 +19,10 @@ async function query(q: string): Promise<{ elements: unknown[] }> {
     for (const m of OVERPASS_MIRRORS) {
       try {
         const r = await fetch(`${m}?data=${encodeURIComponent(q)}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(180_000) });
-        if (r.ok) return (await r.json()) as { elements: unknown[] };
-        console.warn(`  ${m} → ${r.status}`);
+        const body = r.ok ? ((await r.json()) as { elements: unknown[]; remark?: string }) : null;
+        // A timed-out query still answers 200, with a `remark` and only part of the data.
+        if (body && !body.remark) return body;
+        console.warn(`  ${m} → ${body?.remark ?? r.status}`);
       } catch (e) {
         console.warn(`  ${m} → ${(e as Error).message}`);
       }
