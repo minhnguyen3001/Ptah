@@ -18,6 +18,7 @@ import { AGENT_KINDS, signalPhase, simSignature, type AgentInfo, type AgentKind,
 export type { AgentInfo };
 import { agentGeometry, buildingColor, buildingGeometry, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, v3, type BuildingStyle } from './geometry';
 import { makeEnvironment } from './environment';
+import { lightWithSky, SkyLook } from './sky';
 import { makeLightPoolMaterial } from './materials';
 import { junctionPlates, junctions, railGeometry, shoreGeometry, SIDEWALK, streetGeometry } from './streets';
 import { paintRules, Surfaces } from './surfaces';
@@ -247,6 +248,8 @@ export class Engine implements WorldRenderer {
   private envMats: THREE.MeshStandardMaterial[] = [];
   private env: THREE.Texture | null = null;
   private envGrey: THREE.Texture | null = null; // overcast sky, for rain, snow and fog
+  /** Medium/High: photographed sky and its image-based light, streamed in after the map appears. */
+  private look?: SkyLook;
   /** Medium/High: streets get grain and turn glossy in rain; lamps throw light pools and vehicles headlight spill after dark. */
   private wet = { value: 0 };
   private roadMat?: THREE.MeshStandardMaterial;
@@ -409,6 +412,7 @@ export class Engine implements WorldRenderer {
     this.roadMat = this.surfaces.street; // gets the grey sky environment only while wet (updateSky)
     if (preset.agentDetail) this.env = makeEnvironment(this.renderer); // the overcast one is made on first bad weather
     if (this.env) this.envMats.push(Object.assign(this.surfaces.water, { envMap: this.env })); // water mirrors the sky, dimmed after dark
+    if (preset.agentDetail) this.look = new SkyLook(this.renderer, this.scene);
     const agentMat2 = preset.agentDetail ? makeAgentMaterial({ night: this.night, time: this.agentTime }, this.env) : null;
     if (agentMat2) {
       this.envMats.push(agentMat2);
@@ -487,6 +491,7 @@ export class Engine implements WorldRenderer {
     if (first) setTimeout(() => !this.disposed && this.surfaces.load(this.renderer), 1500);
     this.buildStatic();
     this.buildTransit();
+    if (first) this.look?.start();
     if (first) this.flyTo(new THREE.Vector3(0, this.h(0, 0), 0), world.radius * 1.15, 0.9, true);
     this.refreshSelection();
   }
@@ -598,6 +603,7 @@ export class Engine implements WorldRenderer {
     });
     this.env?.dispose();
     this.envGrey?.dispose();
+    this.look?.dispose();
     this.renderer.dispose();
     c.remove();
   }
@@ -1801,17 +1807,19 @@ export class Engine implements WorldRenderer {
     this.hemi.intensity = 0.85 + 0.15 * day;
     this.hemi.color.setHex(0x8fa6d6).lerp(HEMI_DAY, day);
     this.night.value = 1 - day;
-    if (this.weather !== 'clear' && this.env && !this.envGrey) this.envGrey = makeEnvironment(this.renderer, true);
-    const envNow = this.weather === 'clear' ? this.env : this.envGrey;
+    // photographed sky: its light already dims with the hour, so reflections keep full intensity
+    const look = this.look?.update(elev, az, this.weather !== 'clear', performance.now()) ? this.look.env : null;
+    if (this.weather !== 'clear' && this.env && !this.envGrey && !look) this.envGrey = makeEnvironment(this.renderer, true);
+    const envNow = look ?? (this.weather === 'clear' ? this.env : this.envGrey);
     for (const m of this.envMats) {
-      m.envMapIntensity = 0.12 + 0.88 * day;
+      m.envMapIntensity = look ? 1 : 0.12 + 0.88 * day;
       m.envMap = envNow;
     }
     const wetTarget = this.weather === 'rain' ? 1 : 0;
     this.wet.value += Math.sign(wetTarget - this.wet.value) * Math.min(0.01, Math.abs(wetTarget - this.wet.value));
     if (this.roadMat) {
       // dry streets skip environment sampling entirely (they cover most of the screen)
-      const envRoad = this.wet.value > 0 ? this.envGrey : null;
+      const envRoad = this.wet.value > 0 ? look ?? this.envGrey : null;
       if (this.roadMat.envMap !== envRoad) {
         this.roadMat.envMap = envRoad;
         this.roadMat.needsUpdate = true;
@@ -1842,6 +1850,7 @@ export class Engine implements WorldRenderer {
     fog.near = (d + span * 1.2) * haze;
     fog.far = fog.near + span * 4 * haze;
     this.sun.intensity *= this.weather === 'clear' ? 1 : 0.55;
+    if (look) lightWithSky(this.scene, this.hemi, this.look!, look);
   }
 
   private trackPerf(dt: number) {
