@@ -6,7 +6,7 @@ import { applyEdits, pushEdit, redo, undo, type History } from '../project/edits
 import { RoadGraph } from './graph';
 import { DEMAND_PROFILES } from './demandProfiles';
 import { profileFor } from './region';
-import { demandAt, laneOf, Simulation, simSignature } from './simulation';
+import { demandAt, laneOf, pathsCross, Simulation, simSignature, turnOf, type Agent } from './simulation';
 import type { LatLon } from '../geo/types';
 
 const C: LatLon = { lat: 41.88, lon: -87.63 };
@@ -273,6 +273,80 @@ describe('simulation', () => {
     expect(on.changes).toBeGreaterThan(0);
     // vehicles merging from different streets can already overlap briefly; lane changes must not make it worse
     expect(on.worst).toBeLessThanOrEqual(off.worst + 1);
+  });
+
+  it('classifies turns and crossing paths for either driving side', () => {
+    const N = { dir: [0, 1] as [number, number] }, S = { dir: [0, -1] as [number, number] };
+    const E = { dir: [1, 0] as [number, number] }, W = { dir: [-1, 0] as [number, number] };
+    expect([turnOf(N, W, 1), turnOf(N, E, 1), turnOf(N, N, 1), turnOf(N, S, 1)]).toEqual([0, 1, 2, 0]);
+    expect([turnOf(N, W, -1), turnOf(N, E, -1)]).toEqual([1, 0]);
+    // right-hand traffic: northbound left turn crosses southbound straight; opposing left turns pass each other
+    expect(pathsCross(N, W, S, S, 1)).toBe(true);
+    expect(pathsCross(N, W, S, E, 1)).toBe(false);
+    expect(pathsCross(N, E, S, S, 1)).toBe(false);
+    // left-hand traffic mirrors it: the right turn is the one across oncoming traffic
+    expect(pathsCross(N, E, S, S, -1)).toBe(true);
+    expect(pathsCross(N, W, S, S, -1)).toBe(false);
+  });
+
+  /** An empty simulation on the grid, with helpers to place vehicles on given node sequences (local metres). */
+  function junctionSim(w = gridFixture()) {
+    const sim = new Simulation(w, profileFor('us'), 0, 1);
+    sim.agents = [];
+    const g = sim.graph;
+    const at = (x: number, y: number) => g.nearestNode([x, y], 'car');
+    const put = (pts: [number, number][], s: number, v: number) => {
+      const ns = pts.map(([x, y]) => at(x, y));
+      const path = ns.slice(1).map((n, i) => g.nodes[ns[i]].out.find((k) => g.edges[k].to === n)!);
+      const a = (sim as unknown as { newAgent: (k: string, p: string, path: number[]) => Agent }).newAgent('car', 'delivery', path);
+      Object.assign(a, { s, v });
+      sim.agents.push(a);
+      return a;
+    };
+    return { sim, put };
+  }
+
+  it('a left turn yields to oncoming traffic at an unsignalled junction', () => {
+    const { sim, put } = junctionSim();
+    const turner = put([[-100, -200], [-100, -100], [-200, -100]], 88, 6); // northbound, turning left
+    const oncoming = put([[-100, 0], [-100, -100], [-100, -200]], 80, 8); // southbound, straight on
+    let turnerFirst = false;
+    for (let i = 0; i < 80 && (turner.pi === 0 || oncoming.pi === 0); i++) {
+      sim.step(0.25);
+      if (turner.pi > 0 && oncoming.pi === 0) turnerFirst = true;
+    }
+    expect(turnerFirst).toBe(false);
+    expect(turner.pi).toBe(1); // and then it goes
+  });
+
+  it('gives up yielding after a while so junctions cannot deadlock', () => {
+    const { sim, put } = junctionSim();
+    (sim as unknown as { mustYield: () => boolean }).mustYield = () => true;
+    const a = put([[-100, -200], [-100, -100], [-200, -100]], 80, 5);
+    sim.step(5);
+    expect(a.pi).toBe(0); // held at the line
+    sim.step(10);
+    expect(a.pi).toBe(1);
+  });
+
+  it('does not jump a very short street onto a queued car', () => {
+    // split the x=-100 street 1 m past the junction at y=-100, so a fast car can cross that stub in one tick
+    for (let k = 0; k < 12; k++) {
+      const w = gridFixture();
+      const r = w.roads.find((r) => r.points.every((p) => Math.abs(p[0] + 100) < 1))!;
+      const j = r.points.findIndex((p) => Math.abs(p[1] + 100) < 1);
+      r.points.splice(j + 1, 0, [r.points[j][0], r.points[j][1] + 1]);
+      r.nodes.splice(j + 1, 0, 'stub');
+      r.maxspeedKmh = 60;
+      const { sim, put } = junctionSim(w);
+      const parked = put([[-100, -99], [-100, 0]], 4.8, 0);
+      parked.dwell = 1e9;
+      const a = put([[-100, -200], [-100, -100], [-100, -99], [-100, 0]], 40 + k * 0.37, 16);
+      for (let i = 0; i < 40; i++) {
+        sim.step(0.25);
+        if (a.pi === 2) expect(a.s).toBeLessThanOrEqual(parked.s - parked.len + 0.01);
+      }
+    }
   });
 
   it('restarts for edits that change trips, not for notes', () => {
