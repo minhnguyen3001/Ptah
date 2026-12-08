@@ -16,9 +16,11 @@ import type { AgentView } from '../sim/protocol';
 import { AGENT_KINDS, signalPhase, simSignature, type AgentInfo, type AgentKind, type CityEvent, type SimParams, type SimStats, type Weather } from '../sim/simulation';
 
 export type { AgentInfo };
-import { agentGeometry, buildingColor, buildingGeometry, offsetLine, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, trimLine, v3, type BuildingStyle } from './geometry';
+import { agentGeometry, buildingColor, buildingGeometry, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, v3, type BuildingStyle } from './geometry';
 import { makeEnvironment } from './environment';
-import { makeLightPoolMaterial, makeRoadMaterial } from './materials';
+import { makeLightPoolMaterial } from './materials';
+import { junctionPlates, junctions, SIDEWALK, streetGeometry } from './streets';
+import { paintRules, Surfaces } from './surfaces';
 import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeBeamMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, SIGNAL_LENS_Y, signalHousingGeometry, signalLensGeometry, STRIDE_SCALE, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
 import { PRESETS, resolveQuality, type Quality, type QualitySetting } from './quality';
 import { pickMode, ToolController, type Tool, type ZoneOptions } from './tools';
@@ -174,13 +176,12 @@ const CHUNK = 300;
 const POLE_GEO = new THREE.CylinderGeometry(0.07, 0.1, 6.5, 5).translate(0, 3.25, 0);
 const LAMP_GEO = new THREE.BoxGeometry(0.5, 0.18, 1.1).translate(0, 6.4, 0.55);
 const UNIT_GEO = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-const STRIPE_GEO = new THREE.BoxGeometry(0.55, 0.05, 3);
+const PIER_MAT = new THREE.MeshStandardMaterial({ color: 0x9a958c, roughness: 0.9 });
 const POOL_GEO = new THREE.PlaneGeometry(11, 11).rotateX(-Math.PI / 2).translate(0, 0.3, 1.6);
 let lampHQ: ReturnType<typeof lampGeometry> | undefined; // curved-arm lamps on Medium/High (shared, never disposed)
 const POLE_MAT = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.6 });
 const LAMP_MAT = new THREE.MeshBasicMaterial({ color: 0x55585e });
 const UNIT_MAT = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, roughness: 0.8 });
-const STRIPE_MAT = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
 
 /** A pinned note: a stalk from the ground and a label that stays readable at any distance. */
 function noteMarker(text: string, at: THREE.Vector3): THREE.Group {
@@ -218,8 +219,6 @@ const UNDER = 14; // rail tunnel depth below ground, meters
 const ROAD_TUNNEL = 8; // road tunnel depth
 const SKY_DAY = new THREE.Color(0xa8cbe8);
 const LAMP_ON = new THREE.Color(0xffd28a);
-const SIDEWALK = new Set(['primary', 'secondary', 'tertiary', 'residential']);
-const SIDEWALK_COLOR = new THREE.Color(0xc9c3b8);
 const SKY_DUSK = new THREE.Color(0xf0a878);
 const SKY_NIGHT = new THREE.Color(0x1a2740);
 const SUN_DAY = new THREE.Color(0xfff1dc);
@@ -250,6 +249,8 @@ export class Engine implements WorldRenderer {
   /** Medium/High: streets get grain and turn glossy in rain; lamps throw light pools and vehicles headlight spill after dark. */
   private wet = { value: 0 };
   private roadMat?: THREE.MeshStandardMaterial;
+  /** Street, grass and water materials (photo textures load after the first map). */
+  private surfaces: Surfaces;
   private poolMat?: THREE.MeshBasicMaterial;
   private beamMat?: THREE.MeshBasicMaterial;
   private trainMesh: THREE.InstancedMesh;
@@ -303,7 +304,6 @@ export class Engine implements WorldRenderer {
   private signalLights?: THREE.InstancedMesh;
   private signalHousing?: THREE.InstancedMesh;
   private signalBase: THREE.Matrix4[] = [];
-  private crosswalks?: THREE.InstancedMesh;
   private raycaster = new THREE.Raycaster();
   private down?: { x: number; y: number; t: number };
   private ro: ResizeObserver;
@@ -404,11 +404,12 @@ export class Engine implements WorldRenderer {
       this.agentSlots[k] = m.userData.slots = [];
       this.scene.add(m);
     }
+    this.surfaces = new Surfaces({ wet: this.wet, time: this.agentTime }, this.quality);
+    this.roadMat = this.surfaces.street; // gets the grey sky environment only while wet (updateSky)
     if (preset.agentDetail) this.env = makeEnvironment(this.renderer); // the overcast one is made on first bad weather
     const agentMat2 = preset.agentDetail ? makeAgentMaterial({ night: this.night, time: this.agentTime }, this.env) : null;
     if (agentMat2) {
       this.envMats.push(agentMat2);
-      this.roadMat = makeRoadMaterial(this.wet, null); // gets the grey sky environment only while wet (updateSky)
       this.poolMat = makeLightPoolMaterial();
       this.beamMat = makeBeamMaterial();
       const mats = [agentMat2, makeContactShadowMaterial(), this.beamMat];
@@ -479,6 +480,9 @@ export class Engine implements WorldRenderer {
       this.simRestart = setTimeout(() => this.world && this.region && !this.disposed && this.startSim(this.world, this.region, 1), 2000);
     }
     this.region = region;
+    this.surfaces.paint.value = paintRules(region.id, region.driveSide === 'left');
+    // photo textures only once the map is up, so they never delay the first frame
+    if (first) setTimeout(() => !this.disposed && this.surfaces.load(this.renderer), 1500);
     this.buildStatic();
     this.buildTransit();
     if (first) this.flyTo(new THREE.Vector3(0, this.h(0, 0), 0), world.radius * 1.15, 0.9, true);
@@ -840,58 +844,25 @@ export class Engine implements WorldRenderer {
       this.refreshGroundMats();
     });
 
-    const mark = new THREE.Color(0xeae3c9);
-    // junction node → how far sidewalks stop short of it (widest street meeting there + corner)
-    const seen = new Map<string, { n: number; hw: number }>();
-    for (const rd of w.roads) {
-      if (rd.kind === 'footway' || rd.kind === 'cycleway' || rd.tunnel) continue;
-      const hw = roadWidth(rd) / 2;
-      for (const n of rd.nodes) {
-        const e = seen.get(n) ?? { n: 0, hw: 0 };
-        e.n++;
-        e.hw = Math.max(e.hw, hw);
-        seen.set(n, e);
-      }
-    }
-    const junctions = new Map<string, number>();
-    for (const [n, e] of seen) if (e.n > 1) junctions.set(n, e.hw + 3.5);
-    this.syncChunks(this.roadChunks, w.roads.filter((rd) => !rd.tunnel), (rd) => this.chunkKey(rd.points[0]), [t, q], (list) => {
+    // junctions, crossings and corners: where paint stops, crosswalks go and sidewalks turn the corner
+    const js = junctions(w.roads, w.signalNodes);
+    const roadY = (road: Road) => {
+      const gh = road.bridge ? (p: Vec2) => this.deckH(p[0], p[1]) : this.hp;
+      return (p: Vec2) => gh(p) + lift + ROAD_Y[road.kind];
+    };
+    const sctx = { y: roadY, ground: this.hp, js, region: this.region?.id };
+    this.syncChunks(this.roadChunks, w.roads.filter((rd) => !rd.tunnel), (rd) => this.chunkKey(rd.points[0]), [t, q, js.size, this.region?.id], (list) => {
       const items: { id: string; geom: THREE.BufferGeometry }[] = [];
       const lights: [number, number, number][] = [];
+      const piers: THREE.Matrix4[] = [];
+      items.push(...junctionPlates(list, js, (p) => this.hp(p) + lift + 0.11));
       for (const road of list) {
-        const color = new THREE.Color(ROAD_COLORS[road.kind]);
-        if (road.origin === 'proposed') color.lerp(new THREE.Color(0x3fd3c3), 0.45);
-        const gh = road.bridge ? (p: Vec2) => this.deckH(p[0], p[1]) : this.hp;
-        const g = ribbonGeometry(road.points, roadWidth(road), (p) => gh(p) + lift + ROAD_Y[road.kind], color);
-        if (g) items.push({ id: road.id, geom: g });
-        if (road.bikeLane && road.kind !== 'footway' && road.kind !== 'cycleway') {
-          const hw = roadWidth(road) / 2 - 0.8;
-          for (const side of [-1, 1]) {
-            const b = ribbonGeometry(offsetLine(road.points, side * hw), 1.3, (p) => gh(p) + lift + ROAD_Y[road.kind] + 0.012, new THREE.Color(0x3fae6a));
-            if (b) items.push({ id: `${road.id}#m`, geom: b });
-          }
-        }
-        if (!road.oneway && road.lanes >= 2 && road.kind !== 'service' && road.kind !== 'footway' && road.kind !== 'cycleway') {
-          const c = ribbonGeometry(road.points, 0.18, (p) => gh(p) + lift + ROAD_Y[road.kind] + 0.01, mark);
-          if (c) items.push({ id: `${road.id}#m`, geom: c });
-        }
-        // raised sidewalks along city streets
+        const s = streetGeometry(road, sctx);
+        if (s.geom) items.push({ id: road.id, geom: s.geom });
+        if (s.deco) items.push({ id: `${road.id}#m`, geom: s.deco });
+        piers.push(...s.piers);
         if (SIDEWALK.has(road.kind) && !road.bridge) {
           const off = roadWidth(road) / 2 + 1.15;
-          // split at every junction and stop short of it, so sidewalks meet at the corner instead of crossing the street
-          const cuts = [0];
-          road.nodes.forEach((n, i) => i > 0 && i < road.nodes.length - 1 && junctions.has(n) && cuts.push(i));
-          cuts.push(road.points.length - 1);
-          for (let c = 1; c < cuts.length; c++) {
-            const [i0, i1] = [cuts[c - 1], cuts[c]];
-            const gapA = junctions.get(road.nodes[i0]) ?? 0;
-            const gapB = junctions.get(road.nodes[i1]) ?? 0;
-            for (const side of [-1, 1]) {
-              const line = trimLine(offsetLine(road.points.slice(i0, i1 + 1), side * off), gapA, gapB);
-              const sw = line && ribbonGeometry(line, 2.3, (p) => gh(p) + lift + ROAD_Y[road.kind] + 0.14, SIDEWALK_COLOR);
-              if (sw) items.push({ id: `${road.id}#m`, geom: sw });
-            }
-          }
           // street lights every ~38 m, alternating sides
           let acc = 19;
           for (let i = 1; i < road.points.length; i++) {
@@ -930,6 +901,12 @@ export class Engine implements WorldRenderer {
           pools.userData.detail = true;
           pick.mesh.add(pools);
         }
+      }
+      if (piers.length) {
+        const pm = new THREE.InstancedMesh(UNIT_GEO, PIER_MAT, piers.length);
+        piers.forEach((m, k) => pm.setMatrixAt(k, m));
+        pm.castShadow = shadows;
+        pick.mesh.add(pm);
       }
       pick.mesh.receiveShadow = shadows;
       pick.mesh.userData.pick = 'road';
@@ -1339,11 +1316,7 @@ export class Engine implements WorldRenderer {
       this.scene.remove(m);
       m.geometry.dispose();
     }
-    if (this.crosswalks) {
-      this.scene.remove(this.crosswalks);
-      this.crosswalks.dispose();
-    }
-    this.signalPoles = this.signalLights = this.signalHousing = this.crosswalks = undefined;
+    this.signalPoles = this.signalLights = this.signalHousing = undefined;
     const heads = this.sim?.info.signals ?? [];
     if (!heads.length) return;
     const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.12, 4.6, 6).translate(0, 2.3, 0), new THREE.MeshStandardMaterial({ color: 0x3a3f46 }), heads.length);
@@ -1365,27 +1338,7 @@ export class Engine implements WorldRenderer {
     this.signalHousing = housing;
     this.scene.add(poles, lights);
     if (housing) this.scene.add(housing);
-    // zebra crossings across each signalled approach, a few metres before the junction
-    const stripes: THREE.Matrix4[] = [];
-    const seen = new Set<string>();
-    for (const h of heads) {
-      const k = `${Math.round(h.cx)},${Math.round(h.cy)},${Math.round(Math.atan2(h.hy, h.hx) * 4)}`;
-      if (seen.has(k) || h.hw < 2) continue;
-      seen.add(k);
-      const cx = h.cx - h.hx * (h.hw + 3);
-      const cy = h.cy - h.hy * (h.hw + 3);
-      const rot = Math.atan2(h.hx, -h.hy);
-      for (let o = -h.hw + 0.5; o <= h.hw - 0.4; o += 1.1) {
-        const x = cx + h.hy * o;
-        const y = cy - h.hx * o;
-        stripes.push(new THREE.Matrix4().makeRotationY(rot).setPosition(x, this.h(x, y) + this.lift + 0.16, -y));
-      }
-    }
-    if (stripes.length) {
-      this.crosswalks = new THREE.InstancedMesh(STRIPE_GEO, STRIPE_MAT, stripes.length);
-      stripes.forEach((m, i) => this.crosswalks!.setMatrixAt(i, m));
-      this.scene.add(this.crosswalks);
-    }
+    // crosswalks and stop lines are painted by the street shader (surfaces.ts)
   }
 
   private updateSignals() {

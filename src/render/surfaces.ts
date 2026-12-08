@@ -212,17 +212,23 @@ export class Surfaces {
   }
 }
 
-/** Average colour of an image (sampled down to 8×8), in linear RGB. */
+/** Average colour of an image (sampled down to 64×64), in linear RGB. */
 function meanColor(img: CanvasImageSource): THREE.Vector3 {
   try {
     const c = document.createElement('canvas');
-    c.width = c.height = 8;
+    c.width = c.height = 64;
     const x = c.getContext('2d', { willReadFrequently: true })!;
-    x.drawImage(img, 0, 0, 8, 8);
-    const d = x.getImageData(0, 0, 8, 8).data;
-    const s = [0, 0, 0];
-    for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) s[k] += THREE.SRGBToLinear(d[i + k] / 255);
-    return new THREE.Vector3(s[0] / 64, s[1] / 64, s[2] / 64).max(new THREE.Vector3(0.02, 0.02, 0.02));
+    x.drawImage(img, 0, 0, 64, 64);
+    const d = x.getImageData(0, 0, 64, 64).data;
+    const s = new THREE.Vector3();
+    const c3 = new THREE.Color();
+    for (let i = 0; i < d.length; i += 4) {
+      c3.setRGB(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255, THREE.SRGBColorSpace); // to linear
+      s.x += c3.r / 4096;
+      s.y += c3.g / 4096;
+      s.z += c3.b / 4096;
+    }
+    return s.max(new THREE.Vector3(0.02, 0.02, 0.02));
   } catch {
     return new THREE.Vector3(1, 1, 1);
   }
@@ -300,6 +306,7 @@ const STREET_COLOR = `
   float patches = texture2D(tNoise, p * 0.021).r;
   float macro = texture2D(tNoise, p * 0.0043 + 0.17).r;
   vec3 asph = mix(texture2D(tAsph, p / 2.4).rgb, texture2D(tAsph, mat2(0.8, -0.6, 0.6, 0.8) * p / 8.3).rgb, 0.4) / uAsphMean;
+  asph = mix(vec3(dot(asph, vec3(0.3, 0.59, 0.11))), asph, 0.25); // the photo's brown cast would tint every street
   vec3 slab = texture2D(tSlab, p / 1.8).rgb / uSlabMean;
   gRough = 0.88; gMetal = 0.0; gPaint = 0.0; gNrm = vec2(0.0);
   vec3 col = diffuseColor.rgb;
