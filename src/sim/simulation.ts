@@ -39,7 +39,11 @@ export interface Agent {
   parked?: boolean; // parking search already done
   lane?: number; // current lane (kept across edges, clamped to each edge's lane count)
   laneT?: number; // seconds since the last lane change
-  offS?: number; // smoothed lateral offset, so lane changes glide instead of jump
+  offS: number; // remaining lateral deviation from the lane centre, so lane changes glide instead of jump
+  offE: number; // edge and lane-centre offset at the last placement (to tell a lane change from a new street)
+  offT: number;
+  rx: number; // rear point dragged behind the front (body heading); NaN until first placed
+  ry: number;
   yieldT?: number; // seconds held at this junction by yielding (safety valve against deadlock)
 }
 
@@ -238,14 +242,36 @@ export interface AgentInfo {
   cap?: number;
 }
 
-const VEHICLE: Record<'car' | 'taxi' | 'motorcycle' | 'truck' | 'bus' | 'emergency', { len: number; vmax: number; acc: number }> = {
-  emergency: { len: 6, vmax: 1.35, acc: 3.2 },
-  car: { len: 4.6, vmax: 1, acc: 2.5 },
-  taxi: { len: 4.8, vmax: 1.05, acc: 2.6 },
-  motorcycle: { len: 2.1, vmax: 1.05, acc: 3.5 },
-  truck: { len: 9, vmax: 0.85, acc: 1.2 },
-  bus: { len: 12.5, vmax: 0.8, acc: 1.2 },
+/** acc: typical acceleration from rest; brake: comfortable deceleration (harder only when it must). m/s². */
+const VEHICLE: Record<'car' | 'taxi' | 'motorcycle' | 'truck' | 'bus' | 'emergency', { len: number; vmax: number; acc: number; brake: number }> = {
+  emergency: { len: 6, vmax: 1.35, acc: 3.2, brake: 3.5 },
+  car: { len: 4.6, vmax: 1, acc: 2.5, brake: 3 },
+  taxi: { len: 4.8, vmax: 1.05, acc: 2.6, brake: 3 },
+  motorcycle: { len: 2.1, vmax: 1.05, acc: 3.5, brake: 3.5 },
+  truck: { len: 9, vmax: 0.85, acc: 1.2, brake: 2 },
+  bus: { len: 12.5, vmax: 0.8, acc: 1.2, brake: 1.8 },
 };
+const HEADWAY = 1.1; // seconds a driver keeps behind the vehicle ahead (plus 1.5 m standstill)
+
+/**
+ * Fastest speed from which a driver at speed v can still stop behind an obstacle `gap` metres ahead moving at vl,
+ * braking at b, with a HEADWAY reaction (Krauss/Gipps). Behind a leader at the same speed it keeps the same
+ * time gap as before; towards a stopped queue or a stop line it starts braking early and gently.
+ */
+export function safeSpeed(gap: number, vl: number, v: number, b: number): number {
+  return Math.max(0, vl + (gap - 1.5 - vl * HEADWAY) / ((v + vl) / (2 * b) + HEADWAY));
+}
+
+/** Brisk but comfortable speed through the turn from e into n (4.5 m/s² sideways on the rounded corner). */
+export function turnSpeed(e: Pick<GEdge, 'dir'>, n: Pick<GEdge, 'dir'>): number {
+  const cos = Math.max(-1, Math.min(1, e.dir[0] * n.dir[0] + e.dir[1] * n.dir[1]));
+  if (cos > 0.98) return Infinity;
+  const radius = 8 / Math.tan(Math.acos(cos) / 2);
+  return Math.max(2.5, Math.sqrt(4.5 * radius));
+}
+
+/** A stable 0..1 trait per agent id (how briskly this driver accelerates). */
+const driverTrait = (id: number) => (Math.imul(id, 2654435761) >>> 0) / 4294967296;
 const isVehicle = (k: AgentKind) => k !== 'pedestrian' && k !== 'bicycle';
 
 export type DayType = 'weekday' | 'weekend' | 'holiday';
@@ -281,6 +307,44 @@ export function simSignature(world: WorldData, regionId: string): string {
   return world.roads.map((r) => `${r.id}:${r.kind}:${r.lanes}:${+r.oneway}:${r.maxspeedKmh}:${+!!r.bikeLane}`).join('|')
     + regionId + JSON.stringify(world.transitLines ?? []) + (world.stations?.length ?? 0)
     + world.buildings.map((b) => `${b.id}:${Math.round(b.height)}:${b.use}`).join('|');
+}
+
+const CORNER_MAX = 16; // longest corner half-length, metres
+/** Scratch result of `cornerOf` (reused: it runs for every agent near a bend, every step). */
+export const CORNER = { r: 0, ax: 0, ay: 0, c1x: 0, c1y: 0, c2x: 0, c2y: 0, bx: 0, by: 0 };
+
+/**
+ * The rounded corner from edge e1 (starting at p1) into e2 (starting at p2, where e1 ends), each driven at its own
+ * lateral offset: a cubic curve leaving e1's lane `r` metres before the node along it and joining e2's lane `r`
+ * metres after, tangent to both (so position and heading are continuous). `r` grows past `base` on tight inner
+ * corners (a sidewalk well inside the turn meets its continuation early) and is capped by half of either edge.
+ * Returns false when there is no room.
+ */
+export function cornerOf(p1: Vec2, e1: Pick<GEdge, 'dir' | 'len'>, o1: number, p2: Vec2, e2: Pick<GEdge, 'dir' | 'len'>, o2: number, base: number, out = CORNER): boolean {
+  const [d1x, d1y] = e1.dir;
+  const [d2x, d2y] = e2.dir;
+  // offset lines: P1 + t·d1 (through the end of e1) and P2 + t·d2 (through the start of e2)
+  const q1x = p1[0] + d1x * e1.len + d1y * o1;
+  const q1y = p1[1] + d1y * e1.len - d1x * o1;
+  const q2x = p2[0] + d2y * o2;
+  const q2y = p2[1] - d2x * o2;
+  const cross = d1x * d2y - d1y * d2x;
+  let t = 0;
+  if (Math.abs(cross) > 0.05) t = ((q2x - q1x) * d2y - (q2y - q1y) * d2x) / cross;
+  const r = Math.min(CORNER_MAX, e1.len / 2, e2.len / 2, Math.max(base, Math.abs(t) + 1));
+  if (r < 0.5) return false;
+  out.r = r;
+  out.ax = q1x - d1x * r;
+  out.ay = q1y - d1y * r;
+  out.bx = q2x + d2x * r;
+  out.by = q2y + d2y * r;
+  // tangent handles of a third of the chord: near-uniform speed, about a circular arc on a right-angle turn
+  const k = Math.sqrt((out.bx - out.ax) ** 2 + (out.by - out.ay) ** 2) / 3;
+  out.c1x = out.ax + d1x * k;
+  out.c1y = out.ay + d1y * k;
+  out.c2x = out.bx - d2x * k;
+  out.c2y = out.by - d2y * k;
+  return true;
 }
 
 /** A vehicle's lane on an edge with `lanes` lanes: its current lane if set, else a stable pick by id. */
@@ -773,7 +837,7 @@ export class Simulation {
       len: veh?.len ?? (kind === 'bicycle' ? 1.8 : 0.5),
       side: this.rand() < 0.5 ? 1 : -1, dwell: 0, stopped: 0, done: false, x: 0, y: 0, hx: 1, hy: 0, under: false,
       from: undefined, to: undefined, bus: undefined, rider: undefined, stopId: undefined, pickupAt: undefined, realPurpose: undefined, parked: undefined,
-      lane: undefined, laneT: undefined, offS: undefined, yieldT: 0, // declared up front so every agent keeps one object shape (faster property access)
+      lane: undefined, laneT: undefined, offS: 0, offE: -1, offT: 0, rx: NaN, ry: NaN, yieldT: 0, // declared up front (numbers as numbers) so every agent keeps one object shape (faster property access)
     };
   }
 
@@ -1012,13 +1076,17 @@ export class Simulation {
     // Group vehicles by (edge, lane) for car-following.
     const lanes = new Map<number, Agent[]>();
     const tail = new Map<number, number>(); // edge -> rear position of last vehicle
+    const tailV = new Map<number, number>(); // edge -> speed of that vehicle
     for (const a of this.agents) {
       if (!isVehicle(a.kind) || a.done) continue;
       const ei = a.path[a.pi];
       const e = g.edges[ei];
       const key = ei * 8 + laneOf(a, e.lanes);
       (lanes.get(key) ?? lanes.set(key, []).get(key)!).push(a);
-      tail.set(ei, Math.min(tail.get(ei) ?? Infinity, a.s - a.len));
+      if (a.s - a.len < (tail.get(ei) ?? Infinity)) {
+        tail.set(ei, a.s - a.len);
+        tailV.set(ei, a.v);
+      }
     }
     for (const list of lanes.values()) list.sort((x, y) => y.s - x.s);
     this.changeLanes(lanes, dt);
@@ -1027,13 +1095,15 @@ export class Simulation {
       for (let k = 0; k < list.length; k++) {
         const a = list[k];
         let leaderGap = Infinity;
+        let leaderV = 0;
         for (let j = k - 1; j >= 0; j--) {
           const l = list[j];
           if (a.kind === 'motorcycle' && this.region.motorcycleFiltering && l.kind !== 'motorcycle') continue;
           leaderGap = l.s - l.len - a.s;
+          leaderV = l.v;
           break;
         }
-        this.moveVehicle(a, leaderGap, tail, lanes, dt);
+        this.moveVehicle(a, leaderGap, leaderV, tail, tailV, lanes, dt);
       }
     }
 
@@ -1145,7 +1215,7 @@ export class Simulation {
     return false;
   }
 
-  private moveVehicle(a: Agent, leaderGap: number, tail: Map<number, number>, lanes: Map<number, Agent[]>, dt: number) {
+  private moveVehicle(a: Agent, leaderGap: number, leaderV: number, tail: Map<number, number>, tailV: Map<number, number>, lanes: Map<number, Agent[]>, dt: number) {
     const g = this.graph;
     if (a.dwell > 0) {
       a.dwell -= dt;
@@ -1155,40 +1225,59 @@ export class Simulation {
     const startEdge = a.path[a.pi];
     const e = g.edges[startEdge];
     let gap = leaderGap;
+    let gapV = leaderV; // speed of whatever is at the end of the gap (stop lines stand still)
     const toEnd = e.len - a.s;
+    const next = a.path[a.pi + 1];
+    const spec = VEHICLE[a.kind as keyof typeof VEHICLE];
     // Red (or late yellow) light: the stop line acts as a stationary leader.
     const sig = this.signalState(e);
     if (a.kind === 'emergency') {
       // Emergency vehicles proceed through red with caution instead of stopping.
-      if (sig !== 'green' && toEnd < 25) gap = Math.min(gap, toEnd + 6);
-    } else if (sig === 'red' || (sig === 'yellow' && toEnd > a.v * 1.5)) gap = Math.min(gap, toEnd - 1);
+      if (sig !== 'green' && toEnd < 25 && toEnd + 6 < gap) { gap = toEnd + 6; gapV = 0; }
+    } else if ((sig === 'red' || (sig === 'yellow' && toEnd > a.v * 1.5)) && toEnd - 1 < gap) { gap = toEnd - 1; gapV = 0; }
     // Spill-back: respect the queue on the streets ahead, looking past very short ones a tick can cross whole.
     // (always, not only without a leader: a leader far ahead may turn off while this car joins a queue)
     for (let i = a.pi + 1, d = toEnd; i < a.path.length && (d < 30 || i === a.pi + 1); i++) {
       const t = tail.get(a.path[i]);
       if (t !== undefined) {
-        gap = Math.min(gap, d + t);
+        if (d + t < gap) {
+          gap = d + t;
+          gapV = tailV.get(a.path[i]) ?? 0;
+        }
         break;
       }
       d += g.edges[a.path[i]].len;
-      if (a.kind !== 'emergency' && d < 30 && gap > d - 1 && this.signalState(g.edges[a.path[i]]) === 'red') gap = Math.min(gap, d - 1);
+      if (a.kind !== 'emergency' && d < 30 && gap > d - 1 && this.signalState(g.edges[a.path[i]]) === 'red') { gap = d - 1; gapV = 0; }
     }
     // Give way at the junction; after 8 s held, go anyway so priority loops can't deadlock.
-    const next = a.path[a.pi + 1];
     if (next !== undefined && toEnd < 30 && this.junctions.has(e.to) && toEnd > a.v * 0.4 && gap > toEnd - 1 && (a.yieldT ?? 0) < 8 && this.mustYield(a, e, g.edges[next], lanes)) {
-      gap = Math.min(gap, toEnd - 1);
+      gap = toEnd - 1;
+      gapV = 0;
       if (a.v < 0.5) a.yieldT = (a.yieldT ?? 0) + dt;
     }
     // Bus stop: pull in at the end of a stop edge.
     const stopHere = a.bus && a.bus.lastStop !== a.pi ? this.transit[a.bus.line].stopAtPath![a.bus.dir].get(a.pi) : undefined;
-    if (stopHere !== undefined) gap = Math.min(gap, toEnd + 1.5);
+    if (stopHere !== undefined && toEnd + 1.5 < gap) { gap = toEnd + 1.5; gapV = 0; }
+    // Taxi: pull up for the passenger at the end of this street.
+    const pickup = a.pickupAt === a.pi + 1;
+    if (pickup && toEnd + 1.5 < gap) { gap = toEnd + 1.5; gapV = 0; }
 
-    const spec = VEHICLE[a.kind as keyof typeof VEHICLE];
-    const vDesired = e.speed * a.vmax * WEATHER_SPEED[this.weather];
-    const vSafe = gap === Infinity ? Infinity : Math.max(0, (gap - 1.5) / 1.1);
-    const vTarget = Math.min(vDesired, vSafe);
-    a.v = Math.max(0, Math.min(vTarget, a.v + spec.acc * dt));
+    // Free road: ease up to the desired speed (gentler near it, each driver a little different) and slow
+    // comfortably ahead of a slower street or a turn. Then never faster than is safe behind the obstacle ahead.
+    const w = WEATHER_SPEED[this.weather];
+    let vFree = e.speed * a.vmax * w;
+    {
+      // (at the end of the trip: slow down to pull in or turn off to park)
+      const n = next !== undefined ? g.edges[next] : undefined;
+      const vCorner = n ? Math.min(n.speed * a.vmax * w, turnSpeed(e, n)) : 4;
+      vFree = Math.min(vFree, Math.sqrt(vCorner * vCorner + 2 * spec.brake * Math.max(0, toEnd - 2)));
+    }
+    const acc = spec.acc * (0.8 + 0.4 * driverTrait(a.id));
+    let v = a.v < vFree ? a.v + acc * (1 - (a.v / vFree) ** 4) * dt : Math.max(vFree, a.v - spec.brake * dt);
+    if (gap !== Infinity) v = Math.min(v, safeSpeed(gap, gapV, a.v, spec.brake));
+    a.v = Math.max(0, v);
     a.s += a.v * dt;
+    if (pickup && a.s >= e.len - 0.3) a.s = Math.max(a.s, e.len);
     a.stopped = a.v < 0.1 ? a.stopped + dt : 0;
     if (a.stopped > (a.kind === 'emergency' ? 60 : 150) && !a.bus) {
       // Gridlock recovery: give up rather than freeze the network forever.
@@ -1291,9 +1380,9 @@ export class Simulation {
       a.purpose = 'looking for parking';
     }
     if (!ext?.length) return false;
-    a.path = ext;
-    a.pi = 0;
-    a.s = 0;
+    // keep the street just driven as the start of the new path, so the turn onto the next one is rounded too
+    a.path = [a.path[a.path.length - 1], ...ext];
+    a.pi = 1;
     return true;
   }
 
@@ -1407,32 +1496,88 @@ export class Simulation {
 
   // ---------- outputs ----------
 
+  /** Lateral offset of `a`'s lane (or sidewalk side) from the centreline of `e`, right of travel positive. */
+  private laneOffset(a: Agent, e: GEdge, sideSign: number): number {
+    if (a.kind === 'pedestrian') return e.kind === 'footway' || e.kind === 'cycleway' ? a.side * 0.6 : a.side * (e.halfWidth + 1.4);
+    if (a.kind === 'bicycle') return e.kind === 'footway' || e.kind === 'cycleway' ? 0.4 * sideSign : sideSign * Math.max(0.6, e.halfWidth - 0.7);
+    const lane = laneOf(a, e.lanes);
+    let off = e.oneway ? e.halfWidth - (lane + 0.5) * LANE_WIDTH : (lane + 0.5) * LANE_WIDTH;
+    if (a.kind === 'motorcycle') off += ((a.id % 5) - 2) * 0.45;
+    return sideSign * Math.min(off, e.halfWidth);
+  }
+
+  /**
+   * Where each agent is drawn. The path through every bend and junction is rounded (a curve from the incoming to
+   * the outgoing lane, so nobody pivots on a corner or jumps sideways between streets), and the body trails its
+   * front like a real vehicle: the rear axle is dragged along behind the front (a tractrix), so it swings round
+   * corners and angles into lane changes. `s` is the front of the agent; x, y is the middle of its body.
+   */
   private updatePositions(moved = 0.25) {
     const g = this.graph;
     const sideSign = this.region.driveSide === 'right' ? 1 : -1;
+    const c = CORNER;
     for (const a of this.agents) {
-      const e = g.edges[a.path[Math.min(a.pi, a.path.length - 1)]];
+      const ei = a.path[Math.min(a.pi, a.path.length - 1)];
+      const e = g.edges[ei];
       if (!e) continue;
-      const p = g.nodes[e.from].p;
       const s = Math.min(a.s, e.len);
-      let off: number;
-      if (a.kind === 'pedestrian') off = e.kind === 'footway' || e.kind === 'cycleway' ? a.side * 0.6 : a.side * (e.halfWidth + 1.4);
-      else if (a.kind === 'bicycle') off = e.kind === 'footway' || e.kind === 'cycleway' ? 0.4 * sideSign : sideSign * Math.max(0.6, e.halfWidth - 0.7);
-      else {
-        const lane = laneOf(a, e.lanes);
-        off = e.oneway ? e.halfWidth - (lane + 0.5) * LANE_WIDTH : (lane + 0.5) * LANE_WIDTH;
-        if (a.kind === 'motorcycle') off += ((a.id % 5) - 2) * 0.45;
-        off = sideSign * Math.min(off, e.halfWidth);
-        // glide across at ~2.5 m/s rather than jumping lanes
-        const d = off - (a.offS ?? off);
-        a.offS = Math.abs(d) < 0.05 || Math.abs(d) > 6 ? off : (a.offS ?? off) + Math.sign(d) * Math.min(Math.abs(d), 2.5 * moved);
-        off = a.offS;
+      const target = this.laneOffset(a, e, sideSign);
+      // lane changes glide across at ~2.5 m/s: offS is the remaining deviation from the lane centre
+      let dev = a.offS;
+      if (a.offE === ei && a.offT !== target && isVehicle(a.kind)) dev += a.offT - target;
+      dev = Math.abs(dev) > 6 ? 0 : Math.sign(dev) * Math.max(0, Math.abs(dev) - 2.5 * moved);
+      a.offS = dev;
+      a.offE = ei;
+      a.offT = target;
+      const base = a.kind === 'pedestrian' ? 2.5 : a.kind === 'bicycle' ? 5 : 8;
+      let px: number;
+      let py: number;
+      let e1: GEdge | undefined;
+      let e2: GEdge | undefined;
+      let along = 0; // distance from the start of the corner zone
+      if (a.pi + 1 < a.path.length && e.len - s < Math.min(CORNER_MAX, e.len / 2)) {
+        e1 = e;
+        e2 = g.edges[a.path[a.pi + 1]];
+        along = s;
+      } else if (a.pi > 0 && a.pi < a.path.length && s < Math.min(CORNER_MAX, e.len / 2)) {
+        e1 = g.edges[a.path[a.pi - 1]];
+        e2 = e;
+        along = e1.len + s;
       }
-      // right-hand normal of (dx, dy) is (dy, -dx)
-      a.x = p[0] + e.dir[0] * s + e.dir[1] * off;
-      a.y = p[1] + e.dir[1] * s - e.dir[0] * off;
-      a.hx = e.dir[0];
-      a.hy = e.dir[1];
+      if (e1 && e2 && cornerOf(g.nodes[e1.from].p, e1, this.laneOffset(a, e1, sideSign) + dev, g.nodes[e2.from].p, e2, this.laneOffset(a, e2, sideSign) + dev, base, c) && along > e1.len - c.r && along < e1.len + c.r) {
+        const u = (along - (e1.len - c.r)) / (2 * c.r);
+        const m = 1 - u;
+        const w0 = m * m * m;
+        const w1 = 3 * m * m * u;
+        const w2 = 3 * m * u * u;
+        const w3 = u * u * u;
+        px = w0 * c.ax + w1 * c.c1x + w2 * c.c2x + w3 * c.bx;
+        py = w0 * c.ay + w1 * c.c1y + w2 * c.c2y + w3 * c.by;
+      } else {
+        const p = g.nodes[e.from].p;
+        const off = target + dev;
+        // right-hand normal of (dx, dy) is (dy, -dx)
+        px = p[0] + e.dir[0] * s + e.dir[1] * off;
+        py = p[1] + e.dir[1] * s - e.dir[0] * off;
+      }
+      const d = a.kind === 'pedestrian' ? 0.5 : a.kind === 'bicycle' ? 1.1 : a.len * 0.75;
+      let dx = px - a.rx;
+      let dy = py - a.ry;
+      let l = Math.sqrt(dx * dx + dy * dy);
+      if (!(l > 1e-6) || l > 3 * d + 6) {
+        // first placement or a jump (new trip leg): line up with the street
+        dx = e.dir[0];
+        dy = e.dir[1];
+        l = 1;
+      }
+      dx /= l;
+      dy /= l;
+      a.rx = px - dx * d;
+      a.ry = py - dy * d;
+      a.hx = dx;
+      a.hy = dy;
+      a.x = px - dx * a.len * 0.5;
+      a.y = py - dy * a.len * 0.5;
       a.under = e.tunnel;
     }
   }
@@ -1447,6 +1592,17 @@ export class Simulation {
     return { x: a[0] + (b[0] - a[0]) * f, y: a[1] + (b[1] - a[1]) * f, hx: ((b[0] - a[0]) / segLen) * dir, hy: ((b[1] - a[1]) / segLen) * dir };
   }
 
+  /** A rail car centred at s: its body spans the chord between its two bogies, so it swings smoothly through bends. */
+  private carOn(poly: Pick<Poly, 'pts' | 'cum' | 'len'>, s: number, dir: number, carLen: number) {
+    const b = carLen * 0.35;
+    const f = this.along(poly as Poly, Math.min(poly.len, s + dir * b), dir);
+    const r = this.along(poly as Poly, Math.max(0, Math.min(poly.len, s - dir * b)), dir);
+    const dx = f.x - r.x;
+    const dy = f.y - r.y;
+    const l = Math.hypot(dx, dy);
+    return l > 0.1 ? { x: (f.x + r.x) / 2, y: (f.y + r.y) / 2, hx: dx / l, hy: dy / l } : f;
+  }
+
   trainCars(): TrainCar[] {
     const out: TrainCar[] = [];
     for (const t of this.metros) {
@@ -1454,24 +1610,15 @@ export class Simulation {
       const poly = line.poly!;
       for (let i = 0; i < line.cars; i++) {
         const s = Math.min(poly.len, Math.max(0, t.s - t.dir * (i * (line.carLen + 1) + line.carLen / 2)));
-        out.push({ ...this.along(poly, s, t.dir), elevated: line.level !== 'ground', carLen: line.carLen, color: line.color, level: line.level, underground: line.level === 'under' || undefined });
+        out.push({ ...this.carOn(poly, s, t.dir, line.carLen), elevated: line.level !== 'ground', carLen: line.carLen, color: line.color, level: line.level, underground: line.level === 'under' || undefined });
       }
     }
     for (const t of this.trains) {
       const line = this.lines[t.line];
       for (let i = 0; i < t.cars; i++) {
         const s = Math.min(line.len, Math.max(0, t.s - t.dir * (i * (t.carLen + 1) + t.carLen / 2)));
-        let k = 1;
-        while (k < line.cum.length - 1 && line.cum[k] < s) k++;
-        const a = line.pts[k - 1];
-        const b = line.pts[k];
-        const segLen = line.cum[k] - line.cum[k - 1] || 1;
-        const f = (s - line.cum[k - 1]) / segLen;
         out.push({
-          x: a[0] + (b[0] - a[0]) * f,
-          y: a[1] + (b[1] - a[1]) * f,
-          hx: ((b[0] - a[0]) / segLen) * t.dir,
-          hy: ((b[1] - a[1]) / segLen) * t.dir,
+          ...this.carOn(line, s, t.dir, t.carLen),
           elevated: line.elevated,
           carLen: t.carLen,
           underground: line.underground || undefined,
