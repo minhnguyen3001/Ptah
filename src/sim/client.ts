@@ -1,5 +1,5 @@
 import type { Vec2, WorldData } from '../geo/types';
-import { decodeAgents, encodeFrame, infoOf, type AgentView, type Frame, type Info, type ToWorker } from './protocol';
+import { continueFrom, decodeAgents, encodeFrame, infoOf, interpolate, type AgentView, type Frame, type Info, type ToWorker } from './protocol';
 import type { RegionProfile } from './region';
 import { Simulation, type AgentInfo, type SimParams, type SignalHead, type SimStats, type TrainCar, type TransitLineView } from './simulation';
 
@@ -26,6 +26,15 @@ export class SimClient {
   private pendingDt = 0;
   private watched: number | null = null;
   private watchedInfo: AgentInfo | null = null;
+  // Frames arrive at their own pace (every display frame at 1×, less often when the city is busy or time runs
+  // fast). Drawing runs on its own clock of simulated time, a little behind the latest frame, and places
+  // everything between the two frames around it, so motion is as smooth as the display whatever the frame rate.
+  private t0 = 0; // simulated seconds (unwrapped) of the previous and the latest frame
+  private t1 = 0;
+  private shown = 0; // simulated time being drawn
+  private span = 1 / 60; // usual simulated time between frames
+  private trainFrom: TrainCar[] = [];
+  private trainTo: TrainCar[] = [];
 
   constructor(world: WorldData, region: RegionProfile, maxAgents: number, seed = 1, time = 7.5 * 3600) {
     this.time = time;
@@ -101,9 +110,19 @@ export class SimClient {
       return;
     }
     this.inflight = false;
+    let dt = (m.time - this.time + 86400) % 86400;
+    if (dt > 600) dt = 0; // the clock was set: no gliding
     this.time = m.time;
-    this.agents = decodeAgents(m.buf);
-    this.trains = m.trains;
+    this.t0 = this.t1;
+    this.t1 += dt;
+    if (dt > 0) this.span += (Math.min(dt, 2) - this.span) * 0.25;
+    else this.shown = this.t1;
+    const agents = decodeAgents(m.buf);
+    continueFrom(agents, this.agents, dt);
+    this.agents = agents;
+    this.trainFrom = m.trains.length === this.trainTo.length ? this.trainTo : m.trains;
+    this.trainTo = m.trains;
+    this.trains = m.trains.map((c) => ({ ...c }));
     this.stats = m.stats;
     this.watchedInfo = m.watched;
     if (m.speeds) {
@@ -112,6 +131,29 @@ export class SimClient {
       m.speeds.ids.forEach((id, i) => this.roadSpeed.set(id, 0.6 * (this.roadSpeed.get(id) ?? m.speeds!.ratio[i]) + 0.4 * m.speeds!.ratio[i]));
       // roads that emptied drift back toward free flow
       for (const [id, v] of this.roadSpeed) if (!seen.has(id)) this.roadSpeed.set(id, v + (1 - v) * 0.2);
+    }
+  }
+
+  /** Advance what is drawn by `dt` simulated seconds (what was just asked of the simulation), between the last two frames. */
+  frameAt(dt: number) {
+    // stay about two frames behind the latest, easing back gently if frames come early or late
+    this.shown += dt;
+    this.shown += (this.t1 - 2 * this.span - this.shown) * 0.05;
+    this.shown = Math.min(this.t1, Math.max(this.t0, this.shown));
+    const alpha = this.t1 > this.t0 ? (this.shown - this.t0) / (this.t1 - this.t0) : 1;
+    interpolate(this.agents, alpha);
+    for (let i = 0; i < this.trains.length; i++) {
+      const f = this.trainFrom[i];
+      const t = this.trainTo[i];
+      const c = this.trains[i];
+      if (Math.abs(f.x - t.x) + Math.abs(f.y - t.y) > 60) continue; // a train turning back re-uses car slots
+      c.x = f.x + (t.x - f.x) * alpha;
+      c.y = f.y + (t.y - f.y) * alpha;
+      const hx = f.hx + (t.hx - f.hx) * alpha;
+      const hy = f.hy + (t.hy - f.hy) * alpha;
+      const l = Math.hypot(hx, hy) || 1;
+      c.hx = hx / l;
+      c.hy = hy / l;
     }
   }
 

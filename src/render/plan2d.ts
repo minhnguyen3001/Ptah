@@ -382,7 +382,9 @@ export class Plan2D implements WorldRenderer {
     const raw = (now - this.last) / 1000;
     const dt = Math.min(0.1, raw);
     this.last = now;
-    if (this.sim && this.running) this.sim.step(Math.min(1, raw) * this.speed);
+    const simDt = this.running ? Math.min(1, raw) * this.speed : 0;
+    if (this.sim && this.running) this.sim.step(simDt);
+    this.sim?.frameAt(simDt);
     this.moveKeys(dt);
     if (this.followId !== null && this.sim) {
       const a = this.sim.agents.find((x) => x.id === this.followId);
