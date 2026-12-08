@@ -783,7 +783,7 @@ export class Engine implements WorldRenderer {
           const pos = g.attributes.position;
           for (let i = 0; i < pos.count; i++) pos.setY(i, this.h(pos.getX(i), -pos.getZ(i)));
           g.computeVertexNormals();
-          this.ground = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xe0dacd, roughness: 1 }));
+          this.ground = new THREE.Mesh(g, this.surfaces.paved);
           this.ground.receiveShadow = shadows;
           const skirt = new THREE.Mesh(new THREE.PlaneGeometry(r * 14, r * 14).rotateX(-Math.PI / 2).translate(0, t.min - 2, 0), new THREE.MeshStandardMaterial({ color: 0xc9c2b1, roughness: 1 }));
           skirt.userData.ground = true;
@@ -791,7 +791,7 @@ export class Engine implements WorldRenderer {
         } else {
           this.ground = new THREE.Mesh(new THREE.PlaneGeometry(r * 14, r * 14).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xcdc6b6, roughness: 1 }));
           this.ground.receiveShadow = shadows;
-          const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 96).rotateX(-Math.PI / 2).translate(0, 0.02, 0), new THREE.MeshStandardMaterial({ color: 0xe6e0d3, roughness: 1 }));
+          const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 96).rotateX(-Math.PI / 2).translate(0, 0.02, 0), this.surfaces.paved);
           disc.receiveShadow = shadows;
           disc.userData.ground = true;
           const ring = new THREE.Mesh(new THREE.RingGeometry(r - 2, r, 128).rotateX(-Math.PI / 2).translate(0, 0.05, 0), new THREE.MeshBasicMaterial({ color: 0x3a7bd5, transparent: true, opacity: 0.35 }));
