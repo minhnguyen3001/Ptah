@@ -20,7 +20,7 @@ import { agentGeometry, buildingColor, buildingGeometry, tinted, PickMesh, pitch
 import { makeEnvironment } from './environment';
 import { lightWithSky, SkyLook } from './sky';
 import { loadFacadeTextures, makeBuildingMaterial, setFacadeTextures } from './facades';
-import { loadTreeArt, type TreeSpecies } from './trees';
+import { ATLAS_GAIN, loadTreeArt, type TreeSpecies } from './trees';
 import { Signals } from './signals';
 import { glowsAt, makeGlowMaterial } from './lights';
 import { makeLightPoolMaterial } from './materials';
@@ -970,9 +970,11 @@ export class Engine implements WorldRenderer {
               this.tmpM.makeRotationY(k * 6.28).scale(sc.set(s, s * (0.9 + k * 0.3), s)).setPosition(x, this.h(x, y) + lift, -y);
               tm.setMatrixAt(i, this.tmpM);
               this.tmpC.setHex(cols[i % cols.length]);
-              tm.setColorAt(i, photo ? this.tmpC.clone().multiplyScalar(1.35) : this.tmpC); // the photographed atlases are dark
               // detailed trees near the camera carry the plain green, shaded by the same tint
-              (photo ? this.tmpC.multiply(new THREE.Color(greens[i % greens.length])) : this.tmpC).toArray(nearCols, i * 3);
+              if (photo) this.tmpC.multiply(new THREE.Color(greens[i % greens.length]));
+              this.tmpC.toArray(nearCols, i * 3);
+              // the photographed atlases are dark olive: scale them so a crown averages the same green as the near tree
+              tm.setColorAt(i, photo ? this.tmpC.clone().multiply(ATLAS_GAIN) : this.tmpC);
             });
             tm.castShadow = shadows;
             group.add(tm);

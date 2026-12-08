@@ -11,6 +11,9 @@ export interface TreeSpecies {
   mat: THREE.MeshStandardMaterial;
 }
 
+/** Inverse of the mean linear colour of the opaque texels in the impostor atlases (both about sRGB 59, 66, 40), a little under so crowns keep some depth. */
+export const ATLAS_GAIN = new THREE.Color(0.85 / 0.044, 0.85 / 0.055, 0.85 / 0.021);
+
 const FILES = ['models/trees/tree_small_02_impostor.glb', 'models/trees/jacaranda_tree_impostor.glb'];
 
 /** Load the CC0 tree impostors (GLTFLoader is fetched on demand so the first load stays light). */
