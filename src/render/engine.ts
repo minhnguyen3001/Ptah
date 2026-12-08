@@ -1811,7 +1811,7 @@ export class Engine implements WorldRenderer {
     if (look) lightWithSky(this.scene, this.hemi, this.look!, look, day);
     // walls get more of the sky than the ground does (they see the bright horizon, not just the zenith)
     this.buildingMat.envMap = look;
-    this.buildingMat.envMapIntensity = 1 + 0.35 * day;
+    this.buildingMat.envMapIntensity = 1 - 0.3 * day; // by day the sun is on top: more sky light washes the wall colours out
   }
 
   private trackPerf(dt: number) {

@@ -24,9 +24,9 @@ interface Layer {
 
 export const LAYERS: Layer[] = [
   { dir: 'brick_red', tile: [2.4, 1.2], tint: 0.15 },
-  { dir: 'brick_white', tile: [1.6, 1.6], tint: 0.55 },
-  { dir: 'concrete', tile: [3.2, 1.6], tint: 0.7 },
-  { dir: 'plaster', tile: [4, 4], tint: 0.85 },
+  { dir: 'brick_white', tile: [1.6, 1.6], tint: 1 },
+  { dir: 'concrete', tile: [3.2, 1.6], tint: 1 },
+  { dir: 'plaster', tile: [4, 4], tint: 1 },
   // storeys ~3.1 m (homes) and ~3.6-3.8 m (offices), keeping each texture's own proportions
   { dir: 'facade_brick_windows', tile: [16, 18.6], tint: 0.12, grid: [6, 6], lights: 'map' },
   { dir: 'facade_dark_tower', tile: [43.2, 43.2], tint: 0.15, grid: [8, 12], lights: 'map' },
@@ -89,6 +89,8 @@ export const facadeCode = (style: number, layer: number, strong: boolean) => sty
 export interface FacadeTextures {
   color: THREE.DataArrayTexture;
   lights: THREE.DataArrayTexture;
+  /** mean linear luminance of each colour layer, so tinting can keep the building colour's brightness */
+  mean: number[];
 }
 
 const N = 512;
@@ -100,6 +102,8 @@ const N = 512;
 export async function loadFacadeTextures(): Promise<FacadeTextures> {
   const color = new Uint8Array(N * N * 4 * LAYERS.length);
   const lights = new Uint8Array(N * N * 4 * 5);
+  const mean = LAYERS.map(() => 0);
+  const lin = Array.from({ length: 256 }, (_, v) => new THREE.Color().setRGB(v / 255, 0, 0, THREE.SRGBColorSpace).r);
   await Promise.all(LAYERS.map(async (layer, i) => {
     const base = `textures/${layer.dir}/`;
     const [c, orm, em] = await Promise.all([loadImage(`${base}color.webp`), loadImage(`${base}orm.webp`), layer.lights === 'map' ? loadImage(`${base}emissive.webp`) : null]);
@@ -117,6 +121,7 @@ export async function loadFacadeTextures(): Promise<FacadeTextures> {
         color[dst + x + 1] = cp[src + x + 1] * ao;
         color[dst + x + 2] = cp[src + x + 2] * ao;
         color[dst + x + 3] = op[src + x + 1];
+        mean[i] += (0.299 * lin[color[dst + x] | 0] + 0.587 * lin[color[dst + x + 1] | 0] + 0.114 * lin[color[dst + x + 2] | 0]) / (N * N);
         if (!layer.lights) continue;
         const o = li * N * N * 4 + y * N * 4 + x;
         if (ep) {
@@ -144,7 +149,7 @@ export async function loadFacadeTextures(): Promise<FacadeTextures> {
     t.needsUpdate = true;
     return t;
   };
-  return { color: arr(color, LAYERS.length, true), lights: arr(lights, 5, true) };
+  return { color: arr(color, LAYERS.length, true), lights: arr(lights, 5, true), mean };
 }
 
 const smooth = (x: number, a: number, b: number) => {
@@ -165,7 +170,7 @@ export function makeBuildingMaterial(u: { night: { value: number }; lit: { value
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.04 });
   const blank = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1);
   blank.needsUpdate = true;
-  const tex = { tFacade: { value: blank }, tLights: { value: blank }, uTex: { value: 0 } };
+  const tex = { tFacade: { value: blank }, tLights: { value: blank }, uTex: { value: 0 }, uMean: { value: LAYERS.map(() => 0.5) } };
   mat.userData.facade = tex;
   if (textured) mat.defines = { FACADE_TEX: 1 };
   mat.onBeforeCompile = (shader) => {
@@ -190,6 +195,7 @@ export function makeBuildingMaterial(u: { night: { value: number }; lit: { value
           uniform highp sampler2DArray tFacade;
           uniform highp sampler2DArray tLights;
           uniform float uTex;
+          uniform float uMean[${LAYERS.length}];
           const float TILE_W[${LAYERS.length}] = ${glslFloats(LAYERS.map((l) => l.tile[0]))};
           const float TILE_H[${LAYERS.length}] = ${glslFloats(LAYERS.map((l) => l.tile[1]))};
           const float TINT[${LAYERS.length}] = ${glslFloats(LAYERS.map((l) => l.tint))};
@@ -218,11 +224,13 @@ export function makeBuildingMaterial(u: { night: { value: number }; lit: { value
           vec2 uv = style == 0 ? vec2(vWorldP.x, -vWorldP.z) / TILE_W[layer] : vec2(vFacade.x / TILE_W[layer] + seed * 7.0, vFacade.y / TILE_H[layer]);
           vec4 tx = texture(tFacade, vec3(uv, float(layer)));
           // the building colour tints the texture: a lot on plain render, a little on brick and glass,
-          // and strongly for proposed buildings and highlighted estimates so they stay readable
-          float bl = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          vec3 paint = strong ? diffuseColor.rgb : mix(vec3(bl), diffuseColor.rgb, 0.65);
+          // and strongly for proposed buildings and highlighted estimates so they stay readable. The texture's
+          // light and dark are taken relative to its mean, so tinted walls keep the building colour (brick, tan,
+          // the region's palette) instead of the pale texture's near-white
+          // (a little more saturated than mapped, as the blue sky light would otherwise grey it out)
           float tl = dot(tx.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor.rgb = mix(tx.rgb, tl * paint * 1.15, strong ? 0.8 : TINT[layer]) * (style == 0 ? 0.56 : 1.0);
+          vec3 paint = strong ? diffuseColor.rgb : max(mix(vec3(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114))), diffuseColor.rgb, 1.4), 0.0);
+          diffuseColor.rgb = mix(tx.rgb, paint * (tl / uMean[layer]), strong ? 0.8 : TINT[layer]) * (style == 0 ? 0.56 : 1.0);
           gRough = tx.a;
           bool baked = layer >= ${FIRST_FACADE} && layer < ${FIRST_FACADE + 5} && style != 0;
           bool shop = (style == 4 || style == 2) && vFacade.y < 4.4;
@@ -327,9 +335,10 @@ export function makeBuildingMaterial(u: { night: { value: number }; lit: { value
 
 /** Switch a building material to its textured facades (no recompile: the texture path is already built in). */
 export function setFacadeTextures(mat: THREE.Material, t: FacadeTextures) {
-  const u = mat.userData.facade as { tFacade: { value: THREE.Texture }; tLights: { value: THREE.Texture }; uTex: { value: number } } | undefined;
+  const u = mat.userData.facade as { tFacade: { value: THREE.Texture }; tLights: { value: THREE.Texture }; uTex: { value: number }; uMean: { value: number[] } } | undefined;
   if (!u || !(mat as THREE.MeshStandardMaterial).defines?.FACADE_TEX) return;
   u.tFacade.value = t.color;
   u.tLights.value = t.lights;
+  u.uMean.value = t.mean;
   u.uTex.value = 1;
 }
