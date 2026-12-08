@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { continueFrom, interpolate, type AgentView } from './protocol';
 
 const view = (id: number, x: number, y: number, hx: number, hy: number, v: number, kind: AgentView['kind'] = 'car'): AgentView =>
-  ({ id, kind, x, y, hx, hy, under: false, v, fx: x, fy: y, fhx: hx, fhy: hy, tx: x, ty: y, thx: hx, thy: hy, pitch: 0, roll: 0 });
+  ({ id, kind, x, y, hx, hy, under: false, v, fx: x, fy: y, fhx: hx, fhy: hy, tx: x, ty: y, thx: hx, thy: hy, pitch: 0, roll: 0, stride: v });
 
 describe('frame interpolation', () => {
   it('places agents between the previous and the latest frame', () => {
@@ -30,5 +30,11 @@ describe('frame interpolation', () => {
     const turn = [view(1, 1, 0, 0.995, 0.0998, 10)];
     continueFrom(turn, car, 0.1);
     expect(turn[0].roll).toBeGreaterThan(0); // a car leans out of a left turn
+    // a walker who stops at a crossing slows her stride to a stand over a fraction of a second
+    const walk = [view(1, 0, 0, 1, 0, 1.4, 'pedestrian')];
+    const stop = [view(1, 0.1, 0, 1, 0, 0, 'pedestrian')];
+    continueFrom(stop, walk, 0.1);
+    expect(stop[0].stride).toBeGreaterThan(0.5);
+    expect(stop[0].stride).toBeLessThan(1.4);
   });
 });
