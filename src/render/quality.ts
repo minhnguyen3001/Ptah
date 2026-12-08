@@ -9,12 +9,13 @@ export interface Preset {
   radius: number; // meters of map data loaded around the location at first
   tiles: number; // max extra 1 km² tiles streamed in as the user explores
   ring: number; // city-ring radius in metres (lightweight context buildings)
+  agentDetail: number; // metres from the camera within which people and vehicles use detailed models (0 = never)
 }
 
 export const PRESETS: Record<Quality, Preset> = {
-  low: { pixelRatio: 0.85, shadows: false, shadowSize: 0, maxAgents: 450, radius: 450, tiles: 12, ring: 3000 },
-  medium: { pixelRatio: 1.25, shadows: true, shadowSize: 1024, maxAgents: 1300, radius: 650, tiles: 30, ring: 4000 },
-  high: { pixelRatio: 1.5, shadows: true, shadowSize: 2048, maxAgents: 3000, radius: 850, tiles: 60, ring: 5000 },
+  low: { pixelRatio: 0.85, shadows: false, shadowSize: 0, maxAgents: 450, radius: 450, tiles: 12, ring: 3000, agentDetail: 0 },
+  medium: { pixelRatio: 1.25, shadows: true, shadowSize: 1024, maxAgents: 1300, radius: 650, tiles: 30, ring: 4000, agentDetail: 70 },
+  high: { pixelRatio: 1.5, shadows: true, shadowSize: 2048, maxAgents: 3000, radius: 850, tiles: 60, ring: 5000, agentDetail: 140 },
 };
 
 /** Initial guess from device hints; the engine then adapts to measured frame rate. */

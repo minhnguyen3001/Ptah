@@ -17,6 +17,8 @@ import { AGENT_KINDS, signalPhase, simSignature, type AgentInfo, type AgentKind,
 
 export type { AgentInfo };
 import { agentGeometry, buildingColor, buildingGeometry, offsetLine, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, trimLine, v3, type BuildingStyle } from './geometry';
+import { makeEnvironment } from './environment';
+import { idHash, makeAgentMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, trainGeometry, variantIndex, type ModelKey } from './models';
 import { PRESETS, resolveQuality, type Quality, type QualitySetting } from './quality';
 import { pickMode, ToolController, type Tool, type ZoneOptions } from './tools';
 import { ZONE_COLORS } from './palette';
@@ -163,6 +165,7 @@ const PALETTES: Record<string, number[]> = {
   emergency: [0xf4f4f4, 0xf4f4f4, 0xd8342c],
 };
 const MAX_INSTANCES = 4000; // per agent kind: High runs up to 3000 agents × 1.8 projected demand
+const NEAR_INSTANCES = 1500; // per detailed model, within the detail range around the camera
 /** Chunk size (m): big enough to keep draw calls low, small enough that an edit rebuilds quickly. */
 const CHUNK = 300;
 
@@ -233,6 +236,13 @@ export class Engine implements WorldRenderer {
   private draftGroup = new THREE.Group();
   private agentMeshes = {} as Record<AgentKind, THREE.InstancedMesh>;
   private agentSlots = {} as Record<AgentKind, AgentView[]>;
+  /** Detailed models near the camera (one instanced mesh per model variant); far agents use the cheap agentMeshes. */
+  private nearMeshes: THREE.InstancedMesh[] = [];
+  private nearByKind = {} as Record<AgentKind, THREE.InstancedMesh[]>;
+  private agentTime = { value: 0 };
+  /** Reflective materials (paint, glass): their environment reflections dim after dark. */
+  private envMats: THREE.MeshStandardMaterial[] = [];
+  private env: THREE.Texture | null = null;
   private trainMesh: THREE.InstancedMesh;
   private lightbars: THREE.InstancedMesh;
   private highlight?: THREE.Object3D;
@@ -376,15 +386,42 @@ export class Engine implements WorldRenderer {
       m.castShadow = false; // thousands of moving agents would force a shadow redraw every frame; they still receive shadows
       m.userData.kind = k;
       this.agentMeshes[k] = m;
-      this.agentSlots[k] = [];
+      this.agentSlots[k] = m.userData.slots = [];
       this.scene.add(m);
+    }
+    if (preset.agentDetail) this.env = makeEnvironment(this.renderer);
+    const agentMat2 = preset.agentDetail ? makeAgentMaterial({ night: this.night, time: this.agentTime }, this.env) : null;
+    if (agentMat2) this.envMats.push(agentMat2);
+    if (agentMat2) {
+      const mats = [agentMat2, makeContactShadowMaterial()];
+      const built = new Map<ModelKey, THREE.InstancedMesh>();
+      for (const k of AGENT_KINDS) {
+        this.nearByKind[k] = NEAR_MODELS[k].map((key) => {
+          let m = built.get(key);
+          if (!m) {
+            m = new THREE.InstancedMesh(nearGeometry(key), mats, NEAR_INSTANCES);
+            m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+            m.setColorAt(0, new THREE.Color());
+            m.count = 0;
+            m.frustumCulled = false;
+            m.receiveShadow = preset.shadows;
+            m.userData.slots = [];
+            built.set(key, m);
+            this.nearMeshes.push(m);
+            this.scene.add(m);
+          }
+          return m;
+        });
+      }
     }
     this.lightbars = new THREE.InstancedMesh(agentGeometry('lightbar'), new THREE.MeshBasicMaterial({ vertexColors: true }), 64);
     this.lightbars.setColorAt(0, new THREE.Color());
     this.lightbars.count = 0;
     this.lightbars.frustumCulled = false;
     this.scene.add(this.lightbars);
-    this.trainMesh = new THREE.InstancedMesh(agentGeometry('train'), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.5 }), 200);
+    this.trainMesh = agentMat2
+      ? new THREE.InstancedMesh(trainGeometry(), agentMat2, 200)
+      : new THREE.InstancedMesh(agentGeometry('train'), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.5 }), 200);
     this.trainMesh.setColorAt(0, new THREE.Color());
     this.trainMesh.count = 0;
     this.trainMesh.frustumCulled = false;
@@ -532,6 +569,7 @@ export class Engine implements WorldRenderer {
       const m = o as THREE.Mesh;
       m.geometry?.dispose();
     });
+    this.env?.dispose();
     this.renderer.dispose();
     c.remove();
   }
@@ -1496,6 +1534,7 @@ export class Engine implements WorldRenderer {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
     const start = performance.now();
+    this.agentTime.value = (start / 1000) % 3600;
     const raw = this.clock.getDelta();
     const dt = Math.min(0.1, raw);
     // Simulation runs on wall-clock time so a slow GPU never slows the city down (capped after tab switches).
@@ -1529,30 +1568,61 @@ export class Engine implements WorldRenderer {
   private updateAgents() {
     const sim = this.sim;
     for (const k of AGENT_KINDS) this.agentSlots[k].length = 0;
+    for (const m of this.nearMeshes) (m.userData.slots as AgentView[]).length = 0;
+    const all = [...AGENT_KINDS.map((k) => this.agentMeshes[k]), ...this.nearMeshes];
     if (!sim || !this.layers.agents) {
-      for (const k of AGENT_KINDS) this.agentMeshes[k].count = 0;
+      for (const m of all) m.count = 0;
       this.trainMesh.count = 0;
       return;
     }
+    // level of detail: agents within the detail range of the camera get the detailed models
+    const R = PRESETS[this.quality].agentDetail;
+    const cam = this.camera.position;
+    const camDy = cam.y - this.controls.target.y;
+    const near2 = R * R - camDy * camDy;
     for (const a of sim.agents) {
       if (a.under && !this.layers.underground) continue;
+      if (near2 > 0) {
+        const dx = a.x - cam.x;
+        const dz = -a.y - cam.z;
+        if (dx * dx + dz * dz < near2) {
+          const list = this.nearByKind[a.kind];
+          const slots = (list.length === 1 ? list[0] : list[variantIndex(a.kind, a.id)]).userData.slots as AgentView[];
+          if (slots.length < NEAR_INSTANCES) {
+            slots.push(a);
+            continue;
+          }
+        }
+      }
       const slots = this.agentSlots[a.kind];
       if (slots.length < MAX_INSTANCES) slots.push(a);
     }
     const lift = this.lift + 0.12;
-    for (const k of AGENT_KINDS) {
-      const mesh = this.agentMeshes[k];
-      const slots = this.agentSlots[k];
-      const palette = k === 'taxi' ? [this.region!.taxiColor] : k === 'bus' ? [this.region!.busColor] : PALETTES[k];
+    const palettes = { ...PALETTES, taxi: [this.region!.taxiColor], bus: [this.region!.busColor] } as Record<AgentKind, number[]>;
+    for (const mesh of all) {
+      const slots = mesh.userData.slots as AgentView[];
       for (let i = 0; i < slots.length; i++) {
         const a = slots[i];
+        const k = a.kind;
+        const palette = palettes[k];
         this.tmpM.makeRotationY(Math.atan2(a.hx, -a.hy)).setPosition(a.x, a.under ? this.h(a.x, a.y) - ROAD_TUNNEL + 0.1 : this.deckH(a.x, a.y) + lift, -a.y);
         mesh.setMatrixAt(i, this.tmpM);
-        mesh.setColorAt(i, this.tmpC.setHex(a.id === this.followId ? 0x00e5ff : palette[a.id % palette.length]));
+        this.tmpC.setHex(a.id === this.followId ? 0x00e5ff : palette[a.id % palette.length]);
+        // people: small per-person shade shift (the detailed shader also derives trousers, hair and skin from it)
+        if (k === 'pedestrian' && a.id !== this.followId) this.tmpC.multiplyScalar(0.82 + idHash(a.id) * 0.3);
+        mesh.setColorAt(i, this.tmpC);
       }
       mesh.count = slots.length;
+      mesh.visible = slots.length > 0;
+      // upload only the used part of the instance buffers (they are sized for the worst case)
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, slots.length * 16);
       mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      if (mesh.instanceColor) {
+        mesh.instanceColor.clearUpdateRanges();
+        mesh.instanceColor.addUpdateRange(0, slots.length * 3);
+        mesh.instanceColor.needsUpdate = true;
+      }
     }
     // flashing light bars on emergency vehicles
     const em = this.agentSlots.emergency;
@@ -1666,6 +1736,7 @@ export class Engine implements WorldRenderer {
     this.hemi.intensity = 0.85 + 0.15 * day;
     this.hemi.color.setHex(0x8fa6d6).lerp(HEMI_DAY, day);
     this.night.value = 1 - day;
+    for (const m of this.envMats) m.envMapIntensity = 0.12 + 0.88 * day;
     const g = (mu: number, w: number) => Math.exp(-(((h - mu + 36) % 24 - 12) ** 2) / (2 * w * w));
     this.lit.value = Math.min(0.6, 0.1 + 0.42 * g(20.5, 2.6) + 0.18 * g(7, 1.2));
     LAMP_MAT.color.setHex(0x55585e).lerp(LAMP_ON, Math.min(1, (1 - day) * 1.4));
@@ -1779,9 +1850,9 @@ export class Engine implements WorldRenderer {
     const groundT = this.groundT(ray);
     const targets: THREE.Object3D[] = [];
     if (what !== 'ground') {
-      if (what === 'all' && this.layers.agents) for (const k of AGENT_KINDS) if (this.agentMeshes[k].count) {
-        this.agentMeshes[k].computeBoundingSphere();
-        targets.push(this.agentMeshes[k]);
+      if (what === 'all' && this.layers.agents) for (const m of [...AGENT_KINDS.map((k) => this.agentMeshes[k]), ...this.nearMeshes]) if (m.count) {
+        m.computeBoundingSphere();
+        targets.push(m);
       }
       // only chunks whose bounds the ray passes near (and in front of the ground hit) are tested
       for (const store of [this.buildingChunks, this.roadChunks]) {
@@ -1810,7 +1881,7 @@ export class Engine implements WorldRenderer {
     const p: Vec2 = [hit.point.x, -hit.point.z];
     const o = hit.object;
     if (o instanceof THREE.InstancedMesh && hit.instanceId !== undefined) {
-      const a = this.agentSlots[o.userData.kind as AgentKind][hit.instanceId];
+      const a = (o.userData.slots as AgentView[] | undefined)?.[hit.instanceId];
       if (a) return { kind: 'agent' as const, id: a.id, p };
     }
     const chunk = o.userData.chunk as PickMesh | undefined;
