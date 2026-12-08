@@ -364,7 +364,12 @@ export function parseOverpass(json: { elements: OsmElement[] }, center: LatLon, 
     }
   }
 
+  // an element listed twice (e.g. a building also tagged building:part) must not become two buildings with one id
+  const seen = new Set<string>();
   for (const el of json.elements) {
+    const key = `${el.type}${el.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const tags = el.tags ?? {};
     if (el.type === 'node') {
       if (tags.highway === 'traffic_signals') signalNodes.push(`n${el.id}`);
@@ -533,6 +538,17 @@ function closedStub(n: number, first: number): number[] {
 }
 
 /** Drop unused tags and round coordinates to ~10 cm so packs stay small. */
+/** `base` then `extra`, each element (type and id) kept once, first copy wins. */
+export function addElements<T extends { type: string; id: number }>(base: T[], extra: T[]): T[] {
+  const have = new Set<string>();
+  return [...base, ...extra].filter((e) => {
+    const k = `${e.type}${e.id}`;
+    if (have.has(k)) return false;
+    have.add(k);
+    return true;
+  });
+}
+
 export function slimElements(elements: unknown[]): OsmElement[] {
   const all = elements as OsmElement[];
   const rail = new Set(all.filter((e) => e.type === 'way' && e.tags?.railway).map((e) => e.id));

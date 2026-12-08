@@ -10,12 +10,12 @@
  * Data © OpenStreetMap contributors (ODbL).
  */
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { OVERPASS_MIRRORS, packFile, parseOverpass, partsQuery, slimElements, tileBounds, type PackIndexEntry } from '../src/geo/osm';
+import { addElements, OVERPASS_MIRRORS, packFile, parseOverpass, partsQuery, slimElements, tileBounds, type PackIndexEntry } from '../src/geo/osm';
 import { makeProjection } from '../src/geo/util';
 
 const UA = 'Ptah-building-parts/0.1 (open-source city planning sim)';
 const pause = (ms: number) => new Promise((res) => setTimeout(res, ms));
-type El = { type: string; tags?: Record<string, string> };
+type El = { type: string; id: number; tags?: Record<string, string> };
 const isPartData = (e: El) => !!(e.tags?.['building:part'] && !e.tags.building) || (e.type === 'node' && !!e.tags?.man_made);
 
 async function query(q: string): Promise<unknown[]> {
@@ -51,7 +51,7 @@ for (const entry of index) {
   if (!pack.partsAt) {
     try {
       const found = await fetchParts(`(around:${pack.radius},${entry.lat},${entry.lon})`);
-      pack.core = [...pack.core.filter((e: El) => !isPartData(e)), ...found];
+      pack.core = addElements(pack.core.filter((e: El) => !isPartData(e)), found);
       pack.partsAt = new Date().toISOString();
       save(path, pack);
       console.log(`${entry.name}: ${found.length} parts/masts, +${(JSON.stringify(found).length / 1e3).toFixed(1)} kB`);
@@ -81,8 +81,9 @@ if (process.argv.includes('--tiles')) {
       const sw = proj.toLatLon([b.x0, b.y0]);
       const ne = proj.toLatLon([b.x1, b.y1]);
       try {
+        // ways tagged both building and building:part are in the tile already: addElements keeps one copy
         const found = await fetchParts(`(${[sw.lat, sw.lon, ne.lat, ne.lon].map((v) => v.toFixed(6)).join(',')})`);
-        if (found.length) save(`${dir}/${f}`, [...tile, ...found]);
+        if (found.length) save(`${dir}/${f}`, addElements(tile, found));
         console.log(`${entry.name} ${f}: ${found.length} parts/masts, +${(JSON.stringify(found).length / 1e3).toFixed(1)} kB`);
       } catch (e) {
         console.log(`${entry.name} ${f}: FAILED ${(e as Error).message}`);
