@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildOverpassQuery, parseMetres, parseOverpass, parsePart, slimElements } from './osm';
+import { addElements, buildOverpassQuery, parseMetres, parseOverpass, parsePart, slimElements } from './osm';
 import { buildingGeometry } from '../render/geometry';
 import { applyEdits } from '../project/edits';
 import * as THREE from 'three';
@@ -72,5 +72,16 @@ describe('building parts (Simple 3D Buildings)', () => {
     const edited = applyEdits(w, [{ kind: 'setHeight', id: w.buildings[0].id, height: 100 }]).buildings[0];
     expect(edited.parts![1].height).toBeCloseTo(110);
     expect(top(buildingGeometry({ ...edited, masts: undefined }, new THREE.Color(), 0))).toBeCloseTo(110);
+  });
+
+  it('a way listed twice (tagged building and building:part) stays one building, so a placed building counts +1', () => {
+    const both = way(20, -20, -20, 20, 20, { building: 'office', 'building:part': 'yes', height: '50' });
+    const other = way(21, 30, 30, 50, 50, { building: 'yes' });
+    const elements = slimElements([both, other, both]);
+    expect(addElements(elements, slimElements([both]))).toHaveLength(2);
+    const w = parseOverpass({ elements }, C, 500);
+    expect(w.buildings.map((b) => b.id)).toEqual(['w20', 'w21']);
+    const placed = { ...w.buildings[1], id: 'u-b-1', footprint: w.buildings[1].footprint.map(([x, y]) => [x + 40, y] as [number, number]) };
+    expect(applyEdits(w, [{ kind: 'addBuilding', building: placed }]).buildings).toHaveLength(w.buildings.length + 1);
   });
 });
