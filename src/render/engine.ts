@@ -13,7 +13,7 @@ import { roadWidth } from '../sim/graph';
 import type { RegionProfile } from '../sim/region';
 import { SimClient } from '../sim/client';
 import type { AgentView } from '../sim/protocol';
-import { AGENT_KINDS, signalPhase, simSignature, type AgentInfo, type AgentKind, type CityEvent, type SimParams, type SimStats, type Weather } from '../sim/simulation';
+import { AGENT_KINDS, simSignature, type AgentInfo, type AgentKind, type CityEvent, type SimParams, type SimStats, type Weather } from '../sim/simulation';
 
 export type { AgentInfo };
 import { agentGeometry, buildingColor, buildingGeometry, tinted, offsetLine, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, trimLine, v3, type BuildingStyle } from './geometry';
@@ -21,8 +21,10 @@ import { makeEnvironment } from './environment';
 import { lightWithSky, SkyLook } from './sky';
 import { loadFacadeTextures, makeBuildingMaterial, setFacadeTextures } from './facades';
 import { loadTreeArt, type TreeSpecies } from './trees';
+import { Signals } from './signals';
+import { glowsAt, makeGlowMaterial } from './lights';
 import { makeLightPoolMaterial, makeRoadMaterial } from './materials';
-import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeBeamMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, SIGNAL_LENS_Y, signalHousingGeometry, signalLensGeometry, STRIDE_SCALE, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
+import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeBeamMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, STRIDE_SCALE, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
 import { PRESETS, resolveQuality, type Quality, type QualitySetting } from './quality';
 import { pickMode, ToolController, type Tool, type ZoneOptions } from './tools';
 import { ZONE_COLORS } from './palette';
@@ -220,7 +222,9 @@ function noteMarker(text: string, at: THREE.Vector3): THREE.Group {
 const UNDER = 14; // rail tunnel depth below ground, meters
 const ROAD_TUNNEL = 8; // road tunnel depth
 const SKY_DAY = new THREE.Color(0xa8cbe8);
-const LAMP_ON = new THREE.Color(0xffd28a);
+const LAMP_ON = new THREE.Color(0xffd28a).multiplyScalar(3); // bright enough to read as a light source after tone mapping
+const LAMP_GLOW_AT = new THREE.Vector3(0, 7.12, 1.85); // under the curved-arm lamp head
+const LAMP_GLOW = new THREE.Color(0xffc07a).multiplyScalar(0.55);
 const SIDEWALK = new Set(['primary', 'secondary', 'tertiary', 'residential']);
 const SIDEWALK_COLOR = new THREE.Color(0xc9c3b8);
 const SKY_DUSK = new THREE.Color(0xf0a878);
@@ -306,10 +310,11 @@ export class Engine implements WorldRenderer {
   private treeArt?: TreeSpecies[];
   private treeCam = new THREE.Vector3(1e9, 0, 0);
   private trafficT = 0;
-  private signalPoles?: THREE.InstancedMesh;
-  private signalLights?: THREE.InstancedMesh;
-  private signalHousing?: THREE.InstancedMesh;
-  private signalBase: THREE.Matrix4[] = [];
+  /** Traffic signals on mast arms (built per simulation info, lit per frame). */
+  private signals: Signals;
+  /** Halo around street lamps after dark (strength follows darkness). */
+  private lampGlow = { value: 0 };
+  private lampGlowMat = makeGlowMaterial(2.6, this.lampGlow);
   private crosswalks?: THREE.InstancedMesh;
   private raycaster = new THREE.Raycaster();
   private down?: { x: number; y: number; t: number };
@@ -366,6 +371,7 @@ export class Engine implements WorldRenderer {
 
   constructor(private container: HTMLElement, private cb: EngineCallbacks, private qualitySetting: QualitySetting = 'auto') {
     this.quality = resolveQuality(qualitySetting);
+    this.signals = new Signals(this.quality !== 'low');
     const preset = PRESETS[this.quality];
     this.renderer = new THREE.WebGLRenderer({ antialias: this.quality !== 'low', powerPreference: 'high-performance' });
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, preset.pixelRatio);
@@ -392,7 +398,7 @@ export class Engine implements WorldRenderer {
     });
 
     this.buildingMat = makeBuildingMaterial({ night: this.night, lit: this.lit }, preset.agentDetail > 0);
-    this.scene.add(this.hemi, this.sun, this.sun.target, this.worldGroup, this.transitGroup, this.metroGroup, this.draftGroup, this.undergroundGroup);
+    this.scene.add(this.signals.group, this.hemi, this.sun, this.sun.target, this.worldGroup, this.transitGroup, this.metroGroup, this.draftGroup, this.undergroundGroup);
     this.sun.castShadow = preset.shadows;
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.6;
@@ -609,6 +615,7 @@ export class Engine implements WorldRenderer {
     this.env?.dispose();
     this.envGrey?.dispose();
     this.look?.dispose();
+    this.signals.dispose();
     this.renderer.dispose();
     c.remove();
   }
@@ -887,6 +894,7 @@ export class Engine implements WorldRenderer {
         });
         poles.userData.detail = lamps.userData.detail = true;
         pick.mesh.add(poles, lamps);
+        if (hq) pick.mesh.add(Object.assign(glowsAt(lamps, LAMP_GLOW_AT, this.lampGlowMat, LAMP_GLOW), { userData: { detail: true } }));
         if (this.poolMat) {
           const pools = new THREE.InstancedMesh(POOL_GEO, this.poolMat, lights.length);
           for (let k = 0; k < lights.length; k++) {
@@ -1320,37 +1328,14 @@ export class Engine implements WorldRenderer {
   }
 
   private buildSignals() {
-    for (const m of [this.signalPoles, this.signalLights, this.signalHousing]) {
-      if (!m) continue;
-      this.scene.remove(m);
-      m.geometry.dispose();
-    }
     if (this.crosswalks) {
       this.scene.remove(this.crosswalks);
       this.crosswalks.dispose();
     }
-    this.signalPoles = this.signalLights = this.signalHousing = this.crosswalks = undefined;
+    this.crosswalks = undefined;
     const heads = this.sim?.info.signals ?? [];
+    this.signals.build(heads, (x, y) => this.h(x, y) + this.lift);
     if (!heads.length) return;
-    const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.12, 4.6, 6).translate(0, 2.3, 0), new THREE.MeshStandardMaterial({ color: 0x3a3f46 }), heads.length);
-    // Low: one box lit in the signal colour; Medium/High: a dark housing with the lit lens moved to its slot
-    const detailed = this.quality !== 'low';
-    const lights = new THREE.InstancedMesh(detailed ? signalLensGeometry() : new THREE.BoxGeometry(0.45, 1.1, 0.35).translate(0, 4.9, 0), new THREE.MeshBasicMaterial(), heads.length);
-    const housing = detailed ? new THREE.InstancedMesh(signalHousingGeometry(), new THREE.MeshStandardMaterial({ color: 0x23272c, roughness: 0.6 }), heads.length) : undefined;
-    this.signalBase = [];
-    heads.forEach((h, i) => {
-      this.tmpM.makeRotationY(Math.atan2(h.hx, -h.hy)).setPosition(h.x, this.h(h.x, h.y) + this.lift, -h.y);
-      poles.setMatrixAt(i, this.tmpM);
-      lights.setMatrixAt(i, this.tmpM);
-      housing?.setMatrixAt(i, this.tmpM);
-      if (detailed) this.signalBase.push(this.tmpM.clone());
-      lights.setColorAt(i, this.tmpC.setHex(0x22dd66));
-    });
-    this.signalPoles = poles;
-    this.signalLights = lights;
-    this.signalHousing = housing;
-    this.scene.add(poles, lights);
-    if (housing) this.scene.add(housing);
     // zebra crossings across each signalled approach, a few metres before the junction
     const stripes: THREE.Matrix4[] = [];
     const seen = new Set<string>();
@@ -1375,18 +1360,7 @@ export class Engine implements WorldRenderer {
   }
 
   private updateSignals() {
-    const heads = this.sim?.info.signals;
-    const m = this.signalLights;
-    if (!heads || !m || !this.sim) return;
-    const t = this.sim.time;
-    heads.forEach((h, i) => {
-      const st = signalPhase(t, h.offset, h.group);
-      m.setColorAt(i, this.tmpC.setHex(st === 'green' ? 0x22dd66 : st === 'yellow' ? 0xffc21a : 0xff3b30));
-      const base = this.signalBase[i];
-      if (base) m.setMatrixAt(i, this.tmpM.makeTranslation(0, SIGNAL_LENS_Y[st], 0).premultiply(base));
-    });
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    if (this.signalBase.length) m.instanceMatrix.needsUpdate = true;
+    if (this.sim) this.signals.update(this.sim.time, this.night.value);
   }
 
   // ---------- city ring (context tiles) ----------
@@ -1510,7 +1484,7 @@ export class Engine implements WorldRenderer {
     }
     this.splitTrees();
     // signal housings are street furniture: skip their triangles in overview zooms
-    if (this.signalHousing) this.signalHousing.visible = this.camera.position.distanceTo(this.controls.target) < nearDetail;
+    this.signals.setDetail(this.camera.position.distanceTo(this.controls.target) < nearDetail);
     for (const store of [this.buildingChunks, this.roadChunks]) {
       for (const c of store.values()) {
         const g = c.pick.mesh.geometry;
@@ -1855,6 +1829,8 @@ export class Engine implements WorldRenderer {
       this.roadMat.envMapIntensity = this.wet.value * (0.4 + 1.4 * day) * (look ? 0.45 : 1); // the photographed sky is brighter than the procedural one
     }
     const dark = Math.min(1, (1 - day) * 1.4);
+    this.lampGlow.value = dark;
+    this.lampGlowMat.visible = dark > 0.02;
     if (this.poolMat) {
       this.poolMat.opacity = dark * (0.22 + 0.2 * this.wet.value);
       this.poolMat.visible = dark > 0.02;
