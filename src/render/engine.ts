@@ -19,7 +19,7 @@ export type { AgentInfo };
 import { agentGeometry, buildingColor, buildingGeometry, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, v3, type BuildingStyle } from './geometry';
 import { makeEnvironment } from './environment';
 import { makeLightPoolMaterial } from './materials';
-import { junctionPlates, junctions, shoreGeometry, SIDEWALK, streetGeometry } from './streets';
+import { junctionPlates, junctions, railGeometry, shoreGeometry, SIDEWALK, streetGeometry } from './streets';
 import { paintRules, Surfaces } from './surfaces';
 import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeBeamMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, SIGNAL_LENS_Y, signalHousingGeometry, signalLensGeometry, STRIDE_SCALE, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
 import { PRESETS, resolveQuality, type Quality, type QualitySetting } from './quality';
@@ -177,6 +177,7 @@ const POLE_GEO = new THREE.CylinderGeometry(0.07, 0.1, 6.5, 5).translate(0, 3.25
 const LAMP_GEO = new THREE.BoxGeometry(0.5, 0.18, 1.1).translate(0, 6.4, 0.55);
 const UNIT_GEO = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 const PIER_MAT = new THREE.MeshStandardMaterial({ color: 0x9a958c, roughness: 0.9 });
+const STEEL_MAT = new THREE.MeshStandardMaterial({ color: 0x4a524c, roughness: 0.65, metalness: 0.3 });
 const POOL_GEO = new THREE.PlaneGeometry(11, 11).rotateX(-Math.PI / 2).translate(0, 0.3, 1.6);
 let lampHQ: ReturnType<typeof lampGeometry> | undefined; // curved-arm lamps on Medium/High (shared, never disposed)
 const POLE_MAT = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.6 });
@@ -925,31 +926,20 @@ export class Engine implements WorldRenderer {
     this.defer('rails', () => {
       const rails = this.layer('rails', [t, q, w.rails]);
       if (rails) {
-        const railGeoms: THREE.BufferGeometry[] = [];
-        const pillars: THREE.Vector3[] = [];
-        for (const rail of w.rails) {
-          if (rail.tunnel) continue;
-          const y = (p: Vec2) => this.hp(p) + (rail.elevated ? 7 : 0.15 + lift);
-          const g = ribbonGeometry(rail.points, rail.kind === 'tram' ? 1.8 : 2.8, y, new THREE.Color(rail.elevated ? 0x5b5450 : 0x6f625a));
-          if (g) railGeoms.push(g);
-          if (rail.elevated) {
-            for (let i = 1; i < rail.points.length; i++) {
-              const a = rail.points[i - 1];
-              const b = rail.points[i];
-              const n = Math.floor(dist(a, b) / 25);
-              for (let k = 0; k <= n; k++) pillars.push(v3([a[0] + ((b[0] - a[0]) * k) / Math.max(1, n), a[1] + ((b[1] - a[1]) * k) / Math.max(1, n)]));
-            }
-          }
-        }
-        if (railGeoms.length) {
-          const m = new THREE.Mesh(mergeGeometries(railGeoms)!, this.flatMat);
+        // ballast and sleepers, rails set into the street for trams, steel structures for elevated lines
+        const tracks = railGeometry(w.rails, this.hp, lift);
+        if (tracks.geom) {
+          const m = new THREE.Mesh(tracks.geom, this.roadMat!);
           m.castShadow = shadows;
+          m.receiveShadow = shadows;
           rails.add(m);
         }
-        if (pillars.length) {
-          const pm = new THREE.InstancedMesh(agentGeometry('pillar'), new THREE.MeshStandardMaterial({ color: 0x8b857d }), pillars.length);
-          pillars.forEach((p, i) => pm.setMatrixAt(i, this.tmpM.makeScale(1, 7, 1).setPosition(p.setY(this.h(p.x, -p.z)))));
+        for (const list of [tracks.columns, tracks.beams]) {
+          if (!list.length) continue;
+          const pm = new THREE.InstancedMesh(UNIT_GEO, STEEL_MAT, list.length);
+          list.forEach((m, i) => pm.setMatrixAt(i, m));
           pm.castShadow = shadows;
+          pm.receiveShadow = shadows;
           rails.add(pm);
         }
       }
