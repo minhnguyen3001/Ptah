@@ -457,7 +457,8 @@ export class Engine implements WorldRenderer {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
     // compile the detailed-model shaders in the background now, not as a hitch when the first car drives near
-    if (preset.agentDetail) this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
+    // not compileAsync: its polling timer throws if the engine is disposed first (switching to the 2D plan)
+    if (preset.agentDetail) this.renderer.compile(this.scene, this.camera);
     this.loop();
   }
 
@@ -1015,7 +1016,7 @@ export class Engine implements WorldRenderer {
             }
           }
           this.treeMesh = group;
-          if (nearMat) this.renderer.compileAsync(group, this.camera, this.scene).catch(() => {});
+          if (nearMat) this.renderer.compile(group, this.camera, this.scene);
           treesG.add(group);
         } else this.treeMesh = undefined;
       }
