@@ -19,7 +19,7 @@ export type { AgentInfo };
 import { agentGeometry, buildingColor, buildingGeometry, offsetLine, PickMesh, pitchedRoof, polygonGeometry, ribbonGeometry, trimLine, v3, type BuildingStyle } from './geometry';
 import { makeEnvironment } from './environment';
 import { makeLightPoolMaterial, makeRoadMaterial } from './materials';
-import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeBeamMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, SIGNAL_LENS_Y, signalHousingGeometry, signalLensGeometry, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
+import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeBeamMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, SIGNAL_LENS_Y, signalHousingGeometry, signalLensGeometry, STRIDE_SCALE, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
 import { PRESETS, resolveQuality, type Quality, type QualitySetting } from './quality';
 import { pickMode, ToolController, type Tool, type ZoneOptions } from './tools';
 import { ZONE_COLORS } from './palette';
@@ -1710,6 +1710,14 @@ export class Engine implements WorldRenderer {
         const palette = palettes[k];
         // heading, then the body's pitch under braking and roll in turns (model forward is +z, left is +x)
         this.tmpM.makeRotationFromEuler(this.tmpE.set(a.pitch, Math.atan2(a.hx, -a.hy), a.roll, 'YXZ')).setPosition(a.x, a.under ? this.h(a.x, a.y) - ROAD_TUNNEL + 0.1 : this.deckH(a.x, a.y) + lift, -a.y);
+        // walking pace rides along as a sub-millimetre stretch of the x axis, read back by the limb shader (makeAgentMaterial)
+        if (k === 'pedestrian' || k === 'bicycle') {
+          const e = this.tmpM.elements;
+          const g = 1 + STRIDE_SCALE * Math.min(4, Math.max(0, a.stride));
+          e[0] *= g;
+          e[1] *= g;
+          e[2] *= g;
+        }
         mesh.setMatrixAt(i, this.tmpM);
         this.tmpC.setHex(a.id === this.followId ? 0x00e5ff : palette[a.id % palette.length]);
         // people: small per-person shade shift (the detailed shader also derives trousers, hair and skin from it)

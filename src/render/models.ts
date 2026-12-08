@@ -468,6 +468,9 @@ const glslList = (name: string, hexes: number[]) => {
   return `const vec3 ${name}[${v.length}] = vec3[${v.length}](${v.join(', ')});`;
 };
 
+/** Instance matrices of people and cyclists stretch their x axis by 1 + STRIDE_SCALE × pace (m/s), invisible but enough for the shader to read. */
+export const STRIDE_SCALE = 1e-3;
+
 /**
  * Material for detailed agents: per-vertex roughness/metalness, colour groups, lights that glow after dark,
  * and walking limbs swung in the vertex shader from the distance travelled along the heading (no CPU cost).
@@ -500,9 +503,11 @@ export function makeAgentMaterial(u: { night: { value: number }; time: { value: 
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
           if (aSwing.x != 0.0) {
-            // stride phase = metres travelled along the heading (one stride ~1.4 m)
+            // stride phase = metres travelled along the heading (one stride ~1.4 m); the swing fades out as the
+            // agent stops (pace is encoded in the length of the x axis, see STRIDE_SCALE)
             float ph = dot(instanceMatrix[3].xyz, instanceMatrix[2].xyz) * 4.5;
-            float a = aSwing.x * sin(ph);
+            float pace = (length(instanceMatrix[0].xyz) - 1.0) / ${STRIDE_SCALE.toExponential()};
+            float a = aSwing.x * sin(ph) * clamp(pace / 0.8, 0.0, 1.0);
             float c = cos(a), s = sin(a);
             float y = transformed.y - aSwing.y;
             transformed.yz = vec2(y * c - transformed.z * s + aSwing.y, y * s + transformed.z * c);
