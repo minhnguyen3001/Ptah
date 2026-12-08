@@ -1306,7 +1306,6 @@ export class Engine implements WorldRenderer {
   private buildSignals() {
     const heads = this.sim?.info.signals ?? [];
     this.signals.build(heads, (x, y) => this.h(x, y) + this.lift);
-    if (!heads.length) return;
     // crosswalks and stop lines are painted by the street shader (surfaces.ts)
   }
 
