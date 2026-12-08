@@ -928,9 +928,10 @@ export class Engine implements WorldRenderer {
       if (rails) {
         // ballast and sleepers, rails set into the street for trams, steel structures for elevated lines
         const tracks = railGeometry(w.rails, this.hp, lift);
-        if (tracks.geom) {
-          const m = new THREE.Mesh(tracks.geom, this.roadMat!);
-          m.castShadow = shadows;
+        for (const [g, cast] of [[tracks.geom, false], [tracks.elevated, shadows]] as const) {
+          if (!g) continue;
+          const m = new THREE.Mesh(g, this.roadMat!);
+          m.castShadow = cast; // track on the ground would only shadow itself
           m.receiveShadow = shadows;
           rails.add(m);
         }

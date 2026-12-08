@@ -331,8 +331,9 @@ export function junctionPlates(roads: Road[], js: Map<string, Junction>, y: (p: 
  * Tracks: ballast with sleepers and rails painted by the shader; trams run on rails set into the street; the
  * elevated lines (Chicago L) get a steel deck with girders and column bents.
  */
-export function railGeometry(rails: Rail[], ground: (p: Vec2) => number, lift: number): { geom: THREE.BufferGeometry | null; columns: THREE.Matrix4[]; beams: THREE.Matrix4[] } {
-  const S = new Soup();
+export function railGeometry(rails: Rail[], ground: (p: Vec2) => number, lift: number): { geom: THREE.BufferGeometry | null; elevated: THREE.BufferGeometry | null; columns: THREE.Matrix4[]; beams: THREE.Matrix4[] } {
+  const S = new Soup(); // on the ground
+  const H = new Soup(); // elevated structures (they cast shadows)
   const columns: THREE.Matrix4[] = [];
   const beams: THREE.Matrix4[] = [];
   const BALLAST = new THREE.Color(0x7a7166);
@@ -344,12 +345,12 @@ export function railGeometry(rails: Rail[], ground: (p: Vec2) => number, lift: n
     if (rail.elevated) {
       const top = (p: Vec2) => ground(p) + ELEV;
       const under = (p: Vec2) => ground(p) + ELEV - 1.5;
-      strip(S, rail.points, 3.6, top, STEEL, [1.8, 0, 0, SURF.deck]);
+      strip(H, rail.points, 3.6, top, STEEL, [1.8, 0, 0, SURF.deck]);
       for (const side of [-1, 1]) {
         const line = offsetLine(rail.points, side * 1.8);
-        wall(S, side > 0 ? [...line].reverse() : line, (p) => top(p) + 0.25, under, STEEL, SURF.steel);
+        wall(H, side > 0 ? [...line].reverse() : line, (p) => top(p) + 0.25, under, STEEL, SURF.steel);
       }
-      strip(S, rail.points, 3.6, under, STEEL, [1.8, 0, 0, SURF.steel], [], true);
+      strip(H, rail.points, 3.6, under, STEEL, [1.8, 0, 0, SURF.steel], [], true);
       // a bent (two columns and a cross beam) every ~15 m
       const cum = cumulative(rail.points);
       const total = cum[cum.length - 1];
@@ -376,7 +377,7 @@ export function railGeometry(rails: Rail[], ground: (p: Vec2) => number, lift: n
       strip(S, rail.points, 3.4, (p) => ground(p) + lift + 0.15, BALLAST, [1.7, 0, 0, SURF.ballast]);
     }
   }
-  return { geom: S.empty ? null : S.geometry(), columns, beams };
+  return { geom: S.empty ? null : S.geometry(), elevated: H.empty ? null : H.geometry(), columns, beams };
 }
 
 /**

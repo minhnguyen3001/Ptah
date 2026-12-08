@@ -109,7 +109,8 @@ describe('railGeometry', () => {
     const r = railGeometry([{ id: 'l', nodes: [], points: [[0, 0], [60, 0]], kind: 'subway', elevated: true, tunnel: false }], () => 0, 0);
     expect(r.beams.length).toBe(4);
     expect(r.columns.length).toBe(8);
-    expect(r.geom).not.toBeNull();
+    expect(r.elevated).not.toBeNull();
+    expect(r.geom).toBeNull(); // nothing on the ground
   });
   it('skips tunnels', () => {
     expect(railGeometry([{ id: 't', nodes: [], points: [[0, 0], [60, 0]], kind: 'subway', elevated: false, tunnel: true }], () => 0, 0).geom).toBeNull();
