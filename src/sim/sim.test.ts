@@ -247,7 +247,7 @@ describe('simulation', () => {
     const sim = new Simulation(gridFixture(), profileFor('us'), 150, 3);
     sim.step(0.1);
     for (let i = 0; i < 100; i++) sim.step(0.25); // let mid-trip spawns settle
-    let prev = new Map(sim.agents.map((a) => [a.id, { x: a.x, y: a.y, hx: a.hx, hy: a.hy, path: a.path }]));
+    let prev = new Map(sim.agents.map((a) => [a.id, { x: a.x, y: a.y, hx: a.hx, hy: a.hy, path: a.path, pi: a.pi }]));
     let checked = 0;
     for (let i = 0; i < 400; i++) {
       sim.step(0.1);
@@ -255,7 +255,7 @@ describe('simulation', () => {
         const p = prev.get(a.id);
         if (!p) continue;
         const d = Math.hypot(a.x - p.x, a.y - p.y);
-        if (p.path !== a.path) continue; // a new leg (parking search) is only known on arrival
+        if (p.path !== a.path && p.pi >= p.path.length - 1) continue; // trip begun on its last street: parking decided on arrival
         checked++;
         // never faster than its speed allows (a corner curve is shorter than the path, never longer)
         expect(d).toBeLessThan(Math.max(a.v, 3) * 0.1 * 1.6 + 0.05);
@@ -263,7 +263,7 @@ describe('simulation', () => {
         const turn = Math.acos(Math.max(-1, Math.min(1, a.hx * p.hx + a.hy * p.hy)));
         expect(turn).toBeLessThan(0.6);
       }
-      prev = new Map(sim.agents.map((a) => [a.id, { x: a.x, y: a.y, hx: a.hx, hy: a.hy, path: a.path }]));
+      prev = new Map(sim.agents.map((a) => [a.id, { x: a.x, y: a.y, hx: a.hx, hy: a.hy, path: a.path, pi: a.pi }]));
     }
     expect(checked).toBeGreaterThan(10000);
   });
