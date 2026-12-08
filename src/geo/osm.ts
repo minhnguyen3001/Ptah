@@ -26,13 +26,36 @@ export interface Bounds {
   y1: number;
 }
 
+const ROUTE_KINDS = /^(subway|light_rail|train|tram)$/;
+const isRoute = (e: OsmElement) => e.type === 'relation' && e.tags?.type === 'route' && ROUTE_KINDS.test(e.tags.route ?? '');
+
+/** Coloured route relations using the rail ways matched by `area`: tags and member ids only, no geometry. */
+export const routeQuery = (area: string) => `way["railway"~"^(rail|subway|tram|light_rail)$"]${area};
+rel(bw)["type"="route"]["route"~"^(subway|light_rail|train|tram)$"]["colour"];
+out body;`;
+
+/** CSS colour names that mappers use instead of hex. */
+const COLOUR_NAMES = new Map(Object.entries({
+  black: 0x000000, white: 0xffffff, gray: 0x808080, grey: 0x808080, silver: 0xc0c0c0, red: 0xff0000, maroon: 0x800000,
+  orange: 0xffa500, yellow: 0xffff00, olive: 0x808000, lime: 0x00ff00, green: 0x008000, teal: 0x008080, aqua: 0x00ffff,
+  blue: 0x0000ff, navy: 0x000080, purple: 0x800080, fuchsia: 0xff00ff, pink: 0xffc0cb, brown: 0xa52a2a,
+  sienna: 0xa0522d, chocolate: 0xd2691e,
+}));
+
+/** OSM `colour` is free text: only #rgb, #rrggbb and the names above are accepted. */
+export function parseColour(v: string | undefined): number | undefined {
+  const s = v?.trim().toLowerCase() ?? '';
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s)?.[1];
+  return hex === undefined ? COLOUR_NAMES.get(s) : parseInt(hex.length === 3 ? hex.replace(/./g, '$&$&') : hex, 16);
+}
+
 export function buildOverpassQuery(c: LatLon, radius: number, part: QueryPart = 'core', bbox?: [number, number, number, number]): string {
   const ll = `${c.lat.toFixed(6)},${c.lon.toFixed(6)}`;
   const f = (v: number) => v.toFixed(6);
   const a = bbox ? `(${bbox.map(f).join(',')})` : `(around:${Math.round(radius)},${ll})`;
   if (part === 'all') {
-    const body = (q: string) => q.slice(q.indexOf('(\n') + 2, q.lastIndexOf(');'));
-    return `[out:json][timeout:60];\n(\n${body(buildOverpassQuery(c, radius, 'core', bbox))}${body(buildOverpassQuery(c, radius, 'extras', bbox))}${body(buildOverpassQuery(c, radius, 'stations', bbox))});\nout geom;`;
+    const body = (q: string) => q.slice(q.indexOf('(\n') + 2, q.indexOf('\n);') + 1);
+    return `[out:json][timeout:60];\n(\n${body(buildOverpassQuery(c, radius, 'core', bbox))}${body(buildOverpassQuery(c, radius, 'extras', bbox))}${body(buildOverpassQuery(c, radius, 'stations', bbox))});\nout geom;\n${routeQuery(a)}`;
   }
   if (part === 'stations') {
     return `[out:json][timeout:25];
@@ -51,7 +74,8 @@ out;`;
   relation["type"="multipolygon"]["building"]${a}(if:count_members() < 200);
   node["highway"="traffic_signals"]${a};
 );
-out geom;`;
+out geom;
+${routeQuery(a)}`;
   }
   return `[out:json][timeout:30];
 (
@@ -75,7 +99,7 @@ interface OsmElement {
   id: number;
   lat?: number;
   lon?: number;
-  members?: { type: string; role: string; geometry?: { lat: number; lon: number }[] }[];
+  members?: { type: string; ref?: number; role?: string; geometry?: { lat: number; lon: number }[] }[];
   nodes?: number[];
   geometry?: { lat: number; lon: number }[];
   tags?: Record<string, string>;
@@ -216,6 +240,20 @@ export function parseOverpass(json: { elements: OsmElement[] }, center: LatLon, 
     return null;
   };
 
+  // official line colours, by member way (route relations come after the ways they colour)
+  const routesByWay = new Map<number, NonNullable<Rail['routes']>>();
+  for (const el of json.elements) {
+    const colour = isRoute(el) ? parseColour(el.tags!.colour) : undefined;
+    if (colour === undefined) continue;
+    const ref = el.tags!.ref?.trim().slice(0, 20) || undefined;
+    for (const m of el.members ?? []) {
+      if (m.type !== 'way') continue;
+      const list = routesByWay.get(m.ref!) ?? [];
+      // both directions of a line are separate relations: count it once
+      if (!list.some((r) => r.colour === colour && r.ref === ref)) routesByWay.set(m.ref!, [...list, { colour, ref }]);
+    }
+  }
+
   for (const el of json.elements) {
     const tags = el.tags ?? {};
     if (el.type === 'node') {
@@ -302,7 +340,7 @@ export function parseOverpass(json: { elements: OsmElement[] }, center: LatLon, 
       const layer = parseInt(tags.layer ?? '0', 10) || 0;
       const elevated = (tags.bridge !== undefined && tags.bridge !== 'no') || layer > 0;
       const tunnel = (tags.tunnel !== undefined && tags.tunnel !== 'no') || layer < 0 || (tags.railway === 'subway' && !elevated);
-      rails.push({ id, nodes: nodeIds, points: pts, kind: tags.railway as RailKind, elevated, tunnel });
+      rails.push({ id, nodes: nodeIds, points: pts, kind: tags.railway as RailKind, elevated, tunnel, routes: routesByWay.get(el.id) });
     }
   }
 
@@ -371,7 +409,15 @@ function closedStub(n: number, first: number): number[] {
 
 /** Drop unused tags and round coordinates to ~10 cm so packs stay small. */
 export function slimElements(elements: unknown[]): OsmElement[] {
-  return (elements as OsmElement[]).map((e) => ({
+  const all = elements as OsmElement[];
+  const rail = new Set(all.filter((e) => e.type === 'way' && e.tags?.railway).map((e) => e.id));
+  // routes only colour the rail ways we keep: those member ids and a few tags, nothing else
+  const slimRoute = (e: OsmElement): OsmElement[] => {
+    const members = (e.members ?? []).filter((m) => m.type === 'way' && rail.has(m.ref!)).map(({ type, ref }) => ({ type, ref }));
+    const tags = Object.fromEntries(Object.entries(e.tags!).filter(([k]) => ['type', 'route', 'colour', 'ref'].includes(k)));
+    return members.length ? [{ type: e.type, id: e.id, members, tags }] : [];
+  };
+  return all.flatMap((e) => isRoute(e) ? slimRoute(e) : [{
     type: e.type,
     id: e.id,
     // node ids only matter for network topology (roads, rail, coastline); other closed ways just need closure
@@ -380,7 +426,7 @@ export function slimElements(elements: unknown[]): OsmElement[] {
     ...(e.lat !== undefined && e.lon !== undefined ? r6({ lat: e.lat, lon: e.lon }) : {}),
     ...(e.members ? { members: e.members.filter((m) => m.type === 'way').map((m) => ({ type: m.type, role: m.role, geometry: m.geometry?.map(r6) })) } : {}),
     ...(e.tags ? { tags: Object.fromEntries(Object.entries(e.tags).filter(([k]) => KEEP_TAGS.has(k))) } : {}),
-  }));
+  }]);
 }
 
 const baseUrl = () => ((import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/');

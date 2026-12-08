@@ -329,6 +329,30 @@ describe('simulation', () => {
     expect(plain.stats().lines.some((l) => l.id === 'osm-rail-0')).toBe(false);
   });
 
+  it('uses the official line colour and ref from OSM route relations', async () => {
+    const { parseColour, slimElements } = await import('../geo/osm');
+    expect(parseColour('#0098D4')).toBe(0x0098d4);
+    expect(parseColour(' #f00 ')).toBe(0xff0000);
+    expect(parseColour('Sienna')).toBe(0xa0522d);
+    for (const bad of [undefined, '', 'constructor', 'red;blue', '#12345', '#ggg', '#fff;x', '0098D4']) expect(parseColour(bad)).toBeUndefined();
+    const at = (x: number) => ({ lat: C.lat, lon: C.lon + x * M });
+    const way = (id: number, a: number, b: number) => ({ type: 'way', id, nodes: [a, b], geometry: [at(a), at(b)], tags: { railway: 'subway' } });
+    const route = (id: number, colour: string, ref: string, ways: number[]) => ({
+      type: 'relation', id, tags: { type: 'route', route: 'subway', colour, ref, name: 'long name' },
+      members: [...ways, 99].map((w) => ({ type: 'way', ref: w, role: '' })),
+    });
+    // way 1 is shared; way 2 belongs to the Brown line alone, so Brown wins the chain
+    const elements = slimElements([way(1, -700, 0), way(2, 0, 700), route(5, '#f9461c', 'Orange', [1]), route(6, '#62361b', 'Brown', [1, 2]), route(7, 'bogus', 'X', [2])]);
+    expect(elements.find((e) => e.id === 5)).toEqual({ type: 'relation', id: 5, tags: { type: 'route', route: 'subway', colour: '#f9461c', ref: 'Orange' }, members: [{ type: 'way', ref: 1 }] });
+    const w = gridFixture(300);
+    w.rails = parseOverpass({ elements }, C, 2000).rails;
+    expect(w.rails[1].routes).toEqual([{ colour: 0x62361b, ref: 'Brown' }]);
+    w.stations = [{ p: w.rails[0].points[0], name: 'West' }, { p: w.rails[1].points[1], name: 'East' }];
+    const line = new Simulation(w, profileFor('us'), 100, 3).stats().lines.find((l) => l.id === 'osm-rail-0')!;
+    expect(line.color).toBe(0x62361b);
+    expect(line.name).toBe('Subway Brown: West – East');
+  });
+
   it('bad weather slows traffic and moves trips off foot and bike', () => {
     const run = (weather: 'clear' | 'snow') => {
       const sim = new Simulation(gridFixture(600), profileFor('nl'), 300, 13);
@@ -516,6 +540,8 @@ describe('map tiles', () => {
     expect(q).toContain('node["railway"');
     expect(q).toContain('way["natural"="water"]');
     expect(q.match(/out geom;/g)).toHaveLength(1);
+    expect(q).toContain('rel(bw)["type"="route"]');
+    expect(q).toContain('node["highway"="traffic_signals"]');
     expect(tileBounds(1, -1)).toEqual({ x0: 500, y0: -1500, x1: 1500, y1: -500 });
     const w = parseOverpass({ elements: [] } as never, C, 1000, tileBounds(0, 0), '@0,0');
     expect(w.buildings).toEqual([]);

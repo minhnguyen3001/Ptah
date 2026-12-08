@@ -90,6 +90,13 @@ export interface Rail {
   kind: RailKind;
   elevated: boolean;
   tunnel: boolean;
+  /** Lines using this track that have an official colour in their OSM route relation. */
+  routes?: RailRoute[];
+}
+
+export interface RailRoute {
+  colour: number;
+  ref?: string;
 }
 
 /** A pinned comment on the plan. */
