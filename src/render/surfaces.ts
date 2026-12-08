@@ -64,7 +64,7 @@ export class Surfaces {
     if (this.loading || this.detail === 'low') return;
     this.loading = true;
     const loader = new THREE.TextureLoader();
-    const aniso = Math.min(renderer.capabilities.getMaxAnisotropy(), this.detail === 'high' ? 8 : 4);
+    const aniso = Math.min(renderer.capabilities.getMaxAnisotropy(), this.detail === 'high' ? 4 : 2);
     const one = (path: string, color: boolean) =>
       new Promise<THREE.Texture>((res, rej) =>
         loader.load(`${base()}assets/textures/${path}`, (t) => {
@@ -169,7 +169,7 @@ export class Surfaces {
             t = mix(vec3(dot(t, vec3(0.3, 0.59, 0.11))), t, 0.5);
             // the photo fades into broad weathering where its repeat would show
             float far = smoothstep(0.01, 0.06, length(fwidth(p / 3.5)));
-            float n = texture2D(tNoise, p * 0.013).r * 0.6 + texture2D(tNoise, p * 0.06).r * 0.4;
+            float n = texture2D(tNoise, p * 0.017).r;
             diffuseColor.rgb *= mix(t, vec3(1.0), 0.55 + far * 0.35) * (0.9 + 0.2 * n);
             diffuseColor.rgb *= mix(1.0, 0.6, uWet);
           }`);
@@ -335,20 +335,21 @@ const STREET_COLOR = `
   float fv = fwidth(v);
   float grain = texture2D(tNoise, p * 0.35).g;
   float patches = texture2D(tNoise, p * 0.021).r;
-  float macro = texture2D(tNoise, p * 0.0043 + 0.17).r;
-  vec3 asph = mix(texture2D(tAsph, p / 2.4).rgb, texture2D(tAsph, mat2(0.8, -0.6, 0.6, 0.8) * p / 8.3).rgb, 0.4) / uAsphMean;
-  asph = mix(vec3(dot(asph, vec3(0.3, 0.59, 0.11))), asph, 0.25); // the photo's brown cast would tint every street
-  vec3 slab = texture2D(tSlab, p / 1.8).rgb / uSlabMean;
   gRough = 0.88; gMetal = 0.0; gPaint = 0.0; gNrm = vec2(0.0);
   vec3 col = diffuseColor.rgb;
   float top = step(0.5, abs(vUp));
+  // photos are sampled only where they are used (style is constant across each strip)
   if (style < 0.5 || style == 3.0 || style == 8.0) {
-    // asphalt: photo detail, repair patches and a slight darkening along the wheel paths
-    col *= asph * (0.92 + 0.12 * (patches - 0.5) + 0.1 * (macro - 0.5));
+    // asphalt: photo detail (the macro noise hides its repeat), repair patches, darker wheel paths
+    float macro = texture2D(tNoise, p * 0.0043 + 0.17).r;
+    vec3 asph = texture2D(tAsph, p / 2.4).rgb / uAsphMean;
+    asph = mix(vec3(dot(asph, vec3(0.3, 0.59, 0.11))), asph, 0.25); // the photo's brown cast would tint every street
+    col *= asph * (0.92 + 0.12 * (patches - 0.5) + 0.14 * (macro - 0.5));
     float lane = abs(fract(v / ${LW}) - 0.5) * ${LW};
     col *= 1.0 - 0.06 * smoothstep(0.9, 0.0, abs(lane - 0.0)) * step(0.5, vLane.y);
   } else if (style == 1.0 || style == 4.0) {
     // paving slabs; sidewalks get a granite kerb stone along their street edge
+    vec3 slab = texture2D(tSlab, p / 1.8).rgb / uSlabMean;
     col *= mix(slab, vec3(1.0), 0.4) * (0.95 + 0.1 * (patches - 0.5));
     gRough = 0.8;
     float fromKerb = hw + vLane.y * v;
@@ -357,7 +358,7 @@ const STREET_COLOR = `
   } else if (style == 2.0 || style == 9.0) {
     col *= 0.88 + 0.24 * grain * (0.6 + 0.4 * patches);
     // stone courses on walls
-    if (top < 0.5 && style == 9.0) col *= 1.0 - 0.12 * (1.0 - band(fract(v / 0.45) - 0.5, 0.47, fwidth(v / 0.45)));
+    if (top < 0.5 && style == 9.0) col *= 1.0 - 0.12 * (1.0 - band(fract(v / 0.45) - 0.5, 0.47, fv / 0.45));
     gRough = 0.85;
   } else if (style == 5.0 || style == 6.0) {
     // track: gravel ballast (or the open steel deck of an elevated line), sleepers and two rails
@@ -454,7 +455,8 @@ const STREET_COLOR = `
   }
   gRough = mix(gRough, 0.6, gPaint);
   // rain: darker, glossy surfaces with puddles in the dips (not on walls)
-  gPuddle = smoothstep(0.58, 0.64, texture2D(tNoise, p * 0.045 + 0.37).r * 0.85 + patches * 0.15) * uWet * top * (1.0 - gPaint);
+  gPuddle = 0.0;
+  if (uWet > 0.0) gPuddle = smoothstep(0.58, 0.64, texture2D(tNoise, p * 0.045 + 0.37).r * 0.85 + patches * 0.15) * uWet * top * (1.0 - gPaint);
   col *= mix(1.0, 0.55, uWet) * (1.0 - 0.3 * gPuddle);
   gRough = mix(gRough, mix(0.32, 0.04, gPuddle / max(uWet, 0.001)), uWet);
   diffuseColor.rgb = col;
