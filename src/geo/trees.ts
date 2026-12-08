@@ -9,7 +9,7 @@ export interface TreePoint {
 
 /**
  * Trees to draw: every mapped OSM tree, plus illustrative planting inside parks and woods
- * (deterministic, ~1 per 220 m²). Illustrative trees are flagged so the UI can say so.
+ * (deterministic, ~1 per 140 m², a park canopy). Illustrative trees are flagged so the UI can say so.
  */
 export function treePoints(w: WorldData, budget: number): TreePoint[] {
   const out: TreePoint[] = (w.trees ?? []).slice(0, budget).map((p, i) => ({ p, mapped: true, scale: 0.8 + hash01(`t${i}`) * 0.5 }));
@@ -17,7 +17,7 @@ export function treePoints(w: WorldData, budget: number): TreePoint[] {
   const total = parks.reduce((s, a) => s + Math.abs(signedArea(a.polygon)), 0);
   const left = budget - out.length;
   if (left <= 0 || total <= 0) return out;
-  const density = Math.min(1 / 220, left / total);
+  const density = Math.min(1 / 140, left / total);
   for (const a of parks) {
     const area = Math.abs(signedArea(a.polygon));
     const n = Math.floor(area * density);
