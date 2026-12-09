@@ -1559,7 +1559,7 @@ export class Engine implements WorldRenderer {
     this.updateSignals();
     this.updateTraffic(dt);
     // when frames are already slow (software GPU) a bigger slice costs little and lets the queue finish
-    this.runWork(Math.max(this.quality === 'low' ? 6 : 10, Math.min(60, raw * 1000 * 0.2)));
+    this.runWork(Math.max(this.quality === 'low' ? 6 : 10, Math.min(250, raw * 1000 * 0.2)));
     this.cullChunks(dt);
     this.updateWeather(dt);
     this.updateCamera(dt);
