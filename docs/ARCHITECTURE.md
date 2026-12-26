@@ -32,6 +32,17 @@ Each project has an origin (lat/lon). Geometry is in local meters on a tangent p
 - The camera is `OrbitControls`, extended with eased fly-to tweens, presets (aerial, district, street, inspect), WASD/QE/RF keyboard control, vehicle follow and a ground clamp.
 - **Adaptive quality**: presets set pixel ratio, shadows, agent budget and data radius. In Auto mode, sustained frame rates below 28 fps lower resolution and then disable shadows; sustained frame rates above 55 fps raise resolution again.
 
+### Ground, buildings, light and motion (added December 2026)
+
+- **Streets** (`streets.ts`, `surfaces.ts`): each street is one strip geometry per chunk. Its vertex attributes carry metres along and across the strip, distance to the junction ahead and behind, lanes and surface kind. The street shader paints lane lines, crosswalks, stop lines and arrows from these, so markings follow the road and never z-fight. Kerbs, sidewalks, grass, water, ballasted tracks, tram rails, bridges and elevated structures are separate surfaces in the same shader family. Photo textures (CC0, `public/assets/textures`) load after the map is up and are mapped in world metres so strips line up; until then the surfaces use their flat colours.
+- **Buildings** (`facades.ts`, `geometry.ts`): walls and roofs choose a CC0 texture per vertex (`aWall`: style and layer). The building colour from land use or the mapped colour still tints the texture; proposed buildings and "highlight estimated data" force the colour to dominate. Night windows light up from the texture's own lights-on map. OSM `building:part` data (`src/geo/osm.ts`, `attachParts`) gives real shapes to landmarks such as the Willis Tower and the Empire State Building; a building with parts gets no invented roof plant.
+- **Light** (`sky.ts`, `environment.ts`, `lights.ts`): photographed sky HDRIs, normalised to a common mean radiance, are blended by hour and weather and light the scene as image-based light. A small procedural environment gives reflections on paint, glass and wet roads. Street lamps and signal lenses get additive halo sprites.
+- **Trees** (`trees.ts`): leafy 3D trees near the camera; photographed crossed-quad impostors further out, sized to share instance matrices.
+- **Signals** (`signals.ts`): heads on mast arms that reach over the approach lanes, with glowing lenses.
+- **Vehicles and people** (`models.ts`): detailed procedural models for the near level of detail. Every part carries the same vertex attributes, so one model is one instanced draw. Limbs swing in the vertex shader.
+- **Motion**: vehicles take rounded turns and brake gently in the simulation. The engine draws agents between two simulation frames and adds body pitch under braking and roll in turns.
+- **Startup**: big scene work runs through `defer()` (a per-frame time slice), so the scene still finishes building when frames take seconds, as under software rendering. Ground photos are sampled only where used.
+
 ## Simulation (src/sim)
 
 - **RoadGraph**: directed edges from OSM ways (one-way aware), with car and walk permissions, lanes per direction, and speed. It has grid spatial indexes for nearest-node lookup and A* routing (time cost for cars, distance for walking).

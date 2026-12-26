@@ -44,3 +44,12 @@ Canvas2D implements the same `WorldRenderer` interface as the 3D engine (shared 
 
 ## ADR-010: Transit riders as a lifecycle, not counters — Accepted
 Riders pick a line serving both trip ends (≤ 700 m walk each), then walk, wait, board, ride, alight and walk on. Ridership numbers come from actual simulated boardings.
+
+## ADR-011: Paint streets in the shader, not with decal meshes — Accepted
+Markings, crosswalks and stop lines are computed in the street shader from per-vertex strip coordinates. They follow curved streets, stop at junctions, cannot z-fight, and cost no extra draw calls or geometry.
+
+## ADR-012: Real building shapes from OSM `building:part` — Accepted
+The city packs and tiles include building parts and masts. A building with parts is drawn from them, which gives landmarks their true silhouette. Buildings without parts keep the extruded footprint.
+
+## ADR-013: Open-licensed photo assets only (CC0 or CC-BY) — Accepted
+Textures, sky HDRIs and tree impostors are CC0 or CC-BY, kept under `public/assets` (about 9 MB) and credited in `ASSETS-CREDITS.md`. They load after the map is up, with flat colours as the fallback. No paid assets.

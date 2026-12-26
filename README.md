@@ -171,6 +171,7 @@ Featured cities ship as pre-built files, so they load fast without busy public s
 ## For developers
 
 - Architecture and design decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DECISIONS.md](docs/DECISIONS.md).
+- Photo textures, skies and tree images are CC0 or CC-BY; credits are in [ASSETS-CREDITS.md](ASSETS-CREDITS.md).
 - Before committing, run `npm run build && npm test`. Keep `src/sim` free of three.js and DOM code.
 - Every push to `main` is tested and deployed automatically to GitHub Pages (`.github/workflows/pages.yml`, base path `/Ptah/`). To build the same thing locally, run `npm run build:pages`.
 

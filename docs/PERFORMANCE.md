@@ -65,6 +65,11 @@ Run it yourself: `PERF_CITY=Shibuya npx playwright test e2e/perf.spec.ts -g 3d`.
 
 Load profile (`npx tsx scripts/profile-load.ts`, Manhattan, unthrottled): JSON 13 ms, parse 24 ms, metrics 16 ms, buildings 71 ms, roads 31 ms, trees 5 ms. The data pipeline is not the bottleneck. Terrain tiles now drape in after first render, and the 3D chunk is prefetched from the landing page.
 
+## Check after the ground and light update (2026-12-08)
+- Real GPU (Apple M2, Chrome with Metal): 60 fps in the Chicago views, on the live site too, with no console errors.
+- Software rendering is slower than before this update: the browser suite takes about 17 minutes against about 11.5. Two tests (`smoke.spec.ts:4` and `:127`) sit near their 120 s timeout. Costly High shaders still need to be found.
+- Only the M2 is verified. Weak GPUs are not: Auto quality lowers resolution and shadows but does not drop the High effects.
+
 ## Gaps
 - Real-device measurements (old Windows laptop, iPad, Android phone) are not done yet.
 - 3D time to ready under throttle is dominated by parsing three.js and creating the WebGL context and shaders.
