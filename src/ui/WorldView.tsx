@@ -208,6 +208,7 @@ export default function WorldView({ project: initial, onExit, onOpenPlace }: { p
       }
     } else r = new Plan2D(host.current, callbacks);
     engine.current = r;
+    if (import.meta.env.DEV) (window as unknown as { __ptah?: unknown }).__ptah = r; // dev-only handle for the performance scripts
     pendingView.current = true;
     if (shownRef.current) {
       r.setWorld(shownRef.current, region);
