@@ -28,6 +28,7 @@ import { junctionPlates, junctions, railGeometry, shoreGeometry, SIDEWALK, stree
 import { paintRules, Surfaces } from './surfaces';
 import { idHash, lampGeometry, leafTexture, makeAgentMaterial, makeBeamMaterial, makeContactShadowMaterial, NEAR_MODELS, nearGeometry, STRIDE_SCALE, trainGeometry, treeGeometry, variantIndex, type ModelKey } from './models';
 import { PRESETS, resolveQuality, type Quality, type QualitySetting } from './quality';
+import { propGeometry, propsAlong, PROP_KINDS, type Prop, type PropKind } from './props';
 import { pickMode, ToolController, type Tool, type ZoneOptions } from './tools';
 import { ZONE_COLORS } from './palette';
 import { ROAD_COLORS } from './palette';
@@ -184,6 +185,8 @@ const UNIT_GEO = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 const PIER_MAT = new THREE.MeshStandardMaterial({ color: 0x9a958c, roughness: 0.9 });
 const STEEL_MAT = new THREE.MeshStandardMaterial({ color: 0x4a524c, roughness: 0.65, metalness: 0.3 });
 const POOL_GEO = new THREE.PlaneGeometry(11, 11).rotateX(-Math.PI / 2).translate(0, 0.3, 1.6);
+const PROP_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
+const propGeo = new Map<PropKind, THREE.BufferGeometry>(); // shared by every chunk, never disposed
 let lampHQ: ReturnType<typeof lampGeometry> | undefined; // curved-arm lamps on Medium/High (shared, never disposed)
 const POLE_MAT = new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.6 });
 const LAMP_MAT = new THREE.MeshBasicMaterial({ color: 0x55585e });
@@ -836,6 +839,7 @@ export class Engine implements WorldRenderer {
     this.syncChunks(this.roadChunks, w.roads.filter((rd) => !rd.tunnel), (rd) => this.chunkKey(rd.points[0]), [t, q, js.size, this.region?.id], (list) => {
       const items: { id: string; geom: THREE.BufferGeometry }[] = [];
       const lights: [number, number, number][] = [];
+      const props: (Prop & { y0: number })[] = [];
       const piers: THREE.Matrix4[] = [];
       items.push(...junctionPlates(list, js, (p) => this.hp(p) + lift + 0.11));
       for (const road of list) {
@@ -844,6 +848,10 @@ export class Engine implements WorldRenderer {
         if (s.deco) items.push({ id: `${road.id}#m`, geom: s.deco });
         piers.push(...s.piers);
         if (SIDEWALK.has(road.kind) && !road.bridge) {
+          if (q !== 'low') {
+            const ry = roadY(road);
+            for (const p of propsAlong(road, roadWidth(road) / 2, (n) => js.get(n)?.walk ?? 0)) props.push({ ...p, y0: ry([p.x, p.y]) + 0.14 }); // on the sidewalk, 0.14 above the street
+          }
           const off = roadWidth(road) / 2 + 1.15;
           // street lights every ~38 m, alternating sides
           let acc = 19;
@@ -884,6 +892,15 @@ export class Engine implements WorldRenderer {
           pools.userData.detail = true;
           pick.mesh.add(pools);
         }
+      }
+      for (const kind of PROP_KINDS) {
+        const list = props.filter((p) => p.kind === kind);
+        if (!list.length) continue;
+        const pm = new THREE.InstancedMesh(propGeo.get(kind) ?? propGeo.set(kind, propGeometry(kind)).get(kind)!, PROP_MAT, list.length);
+        list.forEach((p, k) => pm.setMatrixAt(k, this.tmpM.makeRotationY(p.angle).setPosition(p.x, p.y0, -p.y)));
+        pm.userData.detail = true; // only near the camera, like the lamps
+        pm.receiveShadow = shadows;
+        pick.mesh.add(pm);
       }
       if (piers.length) {
         const pm = new THREE.InstancedMesh(UNIT_GEO, PIER_MAT, piers.length);
