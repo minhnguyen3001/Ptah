@@ -28,9 +28,9 @@
   <a href="docs/PERFORMANCE.md">Performance</a>
 </p>
 
-![The Chicago Loop in 3D: skyscrapers, the river, parks and the lake, with the planning advisor and urban-impact dashboard on the right](docs/images/hero-aerial.jpg)
+![Demo: open the Chicago Loop, orbit above the city, drop to the district view, inspect the Chase Tower, turn on the Traffic layer and jump to the evening rush](docs/images/demo.gif)
 
-*A real screenshot of the [live site](https://minhnguyen3001.github.io/Ptah/) (Chicago Loop, 07:30 on a weekday, simulation running).*
+*A real screen recording of the [live site](https://minhnguyen3001.github.io/Ptah/), about 45 seconds, driven by a slow script so the moves are easy to follow. The teal circle is the mouse pointer.*
 
 No install, no account, no backend. Best in a recent Chrome or Edge on a desktop or laptop.
 
@@ -45,8 +45,6 @@ No install, no account, no backend. Best in a recent Chrome or Edge on a desktop
 | ⏰ **Pick a time** | Jump to the morning rush, midday, the evening rush or night. |
 | 📊 **Measure the impact** | Compare **Original** and **Proposed**: housing, jobs, walk access to transit and parks, congestion by hour. |
 | 🔗 **Share it** | Copy a link that holds your whole plan, or save a picture of the view. |
-
-![The same city from street level: textured buildings, painted crosswalks and lane lines, and traffic](docs/images/hero-district.jpg)
 
 New to it? The [2-minute guide](docs/how-to-play.md) covers the controls, the eight tools and the dashboard.
 
