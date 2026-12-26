@@ -1,145 +1,114 @@
-<img src="public/favicon.svg" alt="" width="56" height="56" align="left" />
+<p align="center">
+  <img src="public/favicon.svg" alt="Ptah" height="64">
+</p>
 
-# Ptah: Real-World City Simulator
+<p align="center">
+  <b>A real-world city simulator you can redesign in your browser</b><br>
+  <br>
+  Search almost any place on Earth, walk its real streets and buildings in 3D, change them,<br>
+  and watch simulated people, cars, bikes, buses and trains react to your plan.
+</p>
 
-![Status](https://img.shields.io/badge/status-under%20development-yellow)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![three.js](https://img.shields.io/badge/three.js-WebGL2-000000?logo=threedotjs&logoColor=white)](https://threejs.org/)
-[![Vite](https://img.shields.io/badge/Vite-build-646CFF?logo=vite&logoColor=white)](https://vitejs.dev/)
-[![cost](https://img.shields.io/badge/hosting-%240%20(GitHub%20Pages)-2ea44f)](https://minhnguyen3001.github.io/Ptah/)
-[![license](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
+<p align="center">
+  <img src="https://img.shields.io/badge/status-under%20development-DFB317" alt="status: under development">
+  <img src="https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5">
+  <img src="https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black" alt="React 18">
+  <img src="https://img.shields.io/badge/three.js-WebGL2-000000?logo=threedotjs&logoColor=white" alt="three.js, WebGL2">
+  <img src="https://img.shields.io/badge/Vite-5-646CFF?logo=vite&logoColor=white" alt="Vite 5">
+  <img src="https://img.shields.io/badge/Web%20Workers-simulation-4B5563" alt="Simulation in a Web Worker">
+  <img src="https://img.shields.io/badge/Vitest-Playwright-6E9F18?logo=vitest&logoColor=white" alt="Vitest and Playwright">
+  <img src="https://img.shields.io/badge/hosting-%240%20(GitHub%20Pages)-2ea44f" alt="hosting: $0, GitHub Pages">
+  <img src="https://img.shields.io/badge/license-BSD--3--Clause-0A7BBB" alt="license: BSD-3-Clause">
+</p>
 
-A browser-based **3D city-building and urban-planning simulator** built on **real-world geography**. Search almost any place on Earth, walk its real streets and buildings in 3D, redesign them, and watch a living simulation of people, cars, bikes, buses and trains react to your plan.
+<p align="center">
+  <a href="https://minhnguyen3001.github.io/Ptah/"><b>Play it now</b></a> &nbsp;|&nbsp;
+  <a href="docs/how-to-play.md">How to play</a> &nbsp;|&nbsp;
+  <a href="docs/ARCHITECTURE.md">System design</a> &nbsp;|&nbsp;
+  <a href="docs/PERFORMANCE.md">Performance</a>
+</p>
 
-This is **Minh Nguyen's** project, developed with the assistance of [Claude Code](https://www.anthropic.com/claude-code), and built and hosted entirely with **free, open data and free services**.
+![The Chicago Loop in 3D: skyscrapers, the river, parks and the lake, with the planning advisor and urban-impact dashboard on the right](docs/images/hero-aerial.jpg)
 
-**▶ Play it now: https://minhnguyen3001.github.io/Ptah/** (no install, no account; best in a recent Chrome or Edge on a desktop or laptop)
+*A real screenshot of the [live site](https://minhnguyen3001.github.io/Ptah/) (Chicago Loop, 07:30 on a weekday, simulation running).*
 
----
-
-## Contents
-1. [What you can do](#what-you-can-do)
-2. [How to play (2-minute guide)](#how-to-play-2-minute-guide)
-3. [Run it on your own computer](#run-it-on-your-own-computer)
-4. [How it works](#how-it-works)
-5. [Where the data comes from](#where-the-data-comes-from)
-6. [Limits and honesty notes](#limits-and-honesty-notes)
-7. [For developers](#for-developers)
-
----
+No install, no account, no backend. Best in a recent Chrome or Edge on a desktop or laptop.
 
 ## What you can do
 
 | | |
-| --- | --- |
+|---|---|
 | 🌍 **Explore any city** | Search a city, street, landmark or `lat, lon`. Eight featured cities load instantly: Chicago, Manhattan, Saigon, Amsterdam, Shibuya, San Francisco, Hong Kong and London. |
-| 🏙️ **See it in 3D** | Real buildings, roads, rail, water, parks and hills, about 10 km across. You can also switch to a flat 2D plan. |
-| 🛠️ **Redesign it** | Place or demolish buildings, draw roads, zone whole blocks, and draw bus and metro lines. Undo and redo work for everything. |
-| 🚦 **Watch it live** | Thousands of simulated people drive, cycle, walk and ride transit. Traffic lights, jams and crowds happen as they would in the real city. |
-| ⏰ **Pick a time** | Jump to the morning rush, midday, the evening rush or night, and see how traffic changes. |
-| 📊 **Measure the impact** | Compare **Original** and **Proposed**: housing, jobs, walk access to transit and parks, and congestion by hour. |
-| 🔗 **Share it** | Copy a link that contains your whole plan, or save a picture of the view. |
+| 🏙️ **See it in 3D** | Real buildings, roads, rail, water, parks and hills, about 10 km across. Switch to a flat 2D plan any time. |
+| 🛠️ **Redesign it** | Place or demolish buildings, draw roads, zone whole blocks, draw bus and metro lines. Undo and redo work for everything. |
+| 🚦 **Watch it live** | Thousands of simulated people drive, cycle, walk and ride transit, with traffic lights, jams and crowds. |
+| ⏰ **Pick a time** | Jump to the morning rush, midday, the evening rush or night. |
+| 📊 **Measure the impact** | Compare **Original** and **Proposed**: housing, jobs, walk access to transit and parks, congestion by hour. |
+| 🔗 **Share it** | Copy a link that holds your whole plan, or save a picture of the view. |
 
----
+![The same city from street level: textured buildings, painted crosswalks and lane lines, and traffic](docs/images/hero-district.jpg)
 
-## How to play (2-minute guide)
-
-1. **Open** https://minhnguyen3001.github.io/Ptah/ and click a featured city (for example **Chicago Loop**), or type any place in the search box.
-2. **Look around.**
-   - **Mouse:** left-drag to orbit, right-drag to pan, scroll to zoom.
-   - **Touch:** one finger to orbit, two to pan or zoom.
-   - **Keyboard:** `W A S D` to move, `Q`/`E` to turn, `R`/`F` to tilt, `+`/`-` to zoom.
-   - The **City · Aerial · District · Street** buttons jump to preset views.
-3. **Click anything** to inspect it: a building, a road, or a moving car or person (then press **Follow**). On a building, **Walk area** shows the streets you can reach on foot in 5 and 10 minutes.
-4. **Change the city** with the toolbar on the left, or the number keys:
-
-   | Key | Tool | What it does |
-   | --- | --- | --- |
-   | `1` | Select | Inspect things, and edit a building's height or use |
-   | `2` | Place | Add a new building |
-   | `3` | Draw | Draw a road; it joins existing streets automatically |
-   | `4` | Bulldoze | Remove a building or road |
-   | `5` | Transit | Click stops to draw a bus or metro line, then **Finish line** |
-   | `6` | Zone | Draw an area to fill it with new homes, shops or offices |
-   | `7` | Note | Pin a comment on the map |
-   | `8` | Event | Start a concert or game crowd (it uses the real venue if there is one nearby) |
-
-5. **Run the simulation** with the bar at the bottom.
-   - Press ▶ or `Space` to play or pause, and choose a speed (1×–60×).
-   - **Jump to…** sets the time of day, and **Traffic** colours streets green to red by speed.
-6. **See the impact.** Open the **dashboard** on the right, and use **Original / Proposed** at the top to compare.
-7. **Share** your plan with the **Share** button, which copies a link. Use **Save image** for a picture.
-
-> 💡 If it feels slow, choose **Graphics: Low** or **Auto** in the top-right corner.
-
----
-
-## Run it on your own computer
-
-You only need this if you want to change the code. To play, use the link above.
-
-**You need:** [Node.js 20 or newer](https://nodejs.org/) (it includes `npm`) and [Git](https://git-scm.com/). No API keys or accounts are needed.
-
-```bash
-# 1. Download the project
-git clone https://github.com/minhnguyen3001/Ptah.git
-cd Ptah
-
-# 2. Install the libraries it uses (once)
-npm install
-
-# 3. Start it
-npm run dev
-```
-
-Then open **http://localhost:5173** in your browser. Changes to the code show up straight away.
-
-**Other useful commands:**
-
-| Command | What it does |
-| --- | --- |
-| `npm test` | Run the unit tests |
-| `npm run build` | Check types and build the production site into `dist/` |
-| `npm run preview` | Serve the production build locally |
-| `npx playwright install chromium` | One-time setup for the browser tests |
-| `npx playwright test e2e/smoke.spec.ts` | Run the browser tests (needs internet) |
-
----
+New to it? The [2-minute guide](docs/how-to-play.md) covers the controls, the eight tools and the dashboard.
 
 ## How it works
 
+Everything runs in your browser. The site is static files on GitHub Pages, which is why hosting costs $0.
+
+```mermaid
+flowchart LR
+    D(["🌍 OpenStreetMap, terrain, vector tiles"]) -->|"load, cache, parse in a worker"| W["🏙️ World model"]
+    E(["✏️ Your edits"]) --> P["📐 Proposed city"]
+    W --> P
+    P --> R["🎨 3D view (three.js) or 2D plan"]
+    P --> S["🚦 Simulation (Web Worker)"]
+    S -->|"agent positions"| R
+    S --> M["📊 Dashboard, advisor, charts"]
 ```
- Real-world data (OpenStreetMap, terrain, vector tiles)
-          │  loaded in the browser, cached, parsed in a background thread
-          ▼
- World model ──► your edits (a list on top of the untouched real city)
-          │
-          ├──► 3D renderer (three.js / WebGL2) or 2D plan (Canvas)
-          └──► Simulation (Web Worker): trips, traffic, transit, signals
-                     │
-                     ▼
-              Dashboard, advisor and charts
+
+- **The real city is never changed.** A scenario is the untouched map plus an ordered list of your edits, so **Original vs Proposed** is one click and a share link is just that list, compressed.
+- **The simulation runs in a Web Worker**, so the 3D view stays smooth. It advances on wall-clock time, so a slow GPU does not slow the city.
+- **The two views share one interface**, so every planning tool works in 3D and in the 2D plan.
+- **Streets are painted in the shader**, so lane lines, crosswalks and stop lines follow the road and never flicker.
+
+Design notes and decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DECISIONS.md](docs/DECISIONS.md).
+
+## Quick start
+
+| Goal | Command |
+|---|---|
+| Try it, nothing to install | open the [live site](https://minhnguyen3001.github.io/Ptah/) |
+| Run it locally | `git clone https://github.com/minhnguyen3001/Ptah.git && cd Ptah && npm install && npm run dev` → http://localhost:5173 |
+| Unit tests | `npm test` |
+| Typecheck and production build | `npm run build` |
+| Build as it is deployed (`/Ptah/` base path) | `npm run build:pages` |
+| Browser tests (needs internet, about 15 min with software rendering) | `npx playwright install chromium`, then `npx playwright test` |
+
+You need [Node.js 20 or newer](https://nodejs.org/) and [Git](https://git-scm.com/). No API keys.
+
+## Results so far
+
+Measured, not estimated:
+
+| Check | Result |
+|---|---|
+| Frame rate, Chicago views, Apple M2 with a real GPU (Chromium, High quality) | 60 fps, on the live site too, no console errors |
+| Unit tests (Vitest) | 100 passing |
+| Browser tests (Playwright, software rendering) | 24 of 26 in parallel; the other 2 passed when run alone (1.7 min each against a 120 s timeout) |
+| Simulation tick, 900 agents, Shibuya, 850 m ([details](docs/PERFORMANCE.md)) | worst case 37 ms, off the main thread (measured 2026-11-17) |
+
+Not measured yet: weak GPUs, old laptops, phones and tablets. Software rendering got slower after the ground and lighting update (the browser suite now takes about 17 minutes against about 11.5).
+
+## Repository
+
 ```
-
-- **No server.** Everything runs in your browser, and the site is static files on GitHub Pages. That's why hosting costs $0.
-- **The real city is never changed.** Your plan is a list of edits laid on top of it, so **Original vs Proposed** is a single click, and a share link is just that list, compressed.
-- **The simulation runs in a background thread** (a Web Worker), so the 3D view stays smooth.
-
-Code layout:
-
-| Folder | Contents |
-| --- | --- |
-| `src/geo/` | Loading and parsing map data, terrain, tiles, the walking network |
-| `src/sim/` | Road graph, routing and the agent simulation (plain TypeScript, no graphics) |
-| `src/project/` | The edit model, undo/redo, saving and share links |
-| `src/render/` | The 3D engine, the 2D plan view and the editing tools |
-| `src/ui/` | Screens, panels, the dashboard, the advisor and the tour |
-| `public/` | Pre-built data for the featured cities |
-
-More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DECISIONS.md](docs/DECISIONS.md), [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
-
----
+src/geo/       map data: OpenStreetMap parsing, 1 km tiles, vector-tile city ring, terrain, parse worker
+src/sim/       road graph, routing and the agent simulation (plain TypeScript, no graphics)
+src/project/   edits, zoning, undo/redo, share links, saving
+src/render/    3D engine, 2D plan, streets, surfaces, facades, sky, trees, signals, models
+src/ui/        screens, panels, dashboard, advisor, tour
+public/        pre-built city packs and tiles, CC0 textures, skies and tree images
+scripts/       data builders      e2e/   browser tests      docs/   design, decisions, performance
+```
 
 ## Where the data comes from
 
@@ -156,25 +125,21 @@ The hourly patterns are derived from those counts, accessed 8 December 2026 (ave
 
 Featured cities ship as pre-built files, so they load fast without busy public servers. Other places load live, which can take 30–120 seconds per area when those servers are busy.
 
----
+Photo textures, skies and tree images are CC0 or CC-BY; credits are in [ASSETS-CREDITS.md](ASSETS-CREDITS.md).
 
-## Limits and honesty notes
+## Limitations
 
-- **Simulation results are illustrative, not forecasts.** The people are synthetic, and travel habits per country are assumptions. Don't use it as a substitute for professional traffic or planning studies.
+- **Results are illustrative, not forecasts.** The people are synthetic, and travel habits per country are assumptions. Do not use it in place of professional traffic or planning studies.
 - Estimated data is labelled. A building height can be *measured*, *from floor count*, *estimated* or *changed by you*, and a layer highlights the estimates.
-- Buildings in the outer ring are for viewing only. Click **Load detail here** to make that area editable.
-- Generated bus routes aren't real timetables. Mapped subway lines use distinct but not official colours.
+- Buildings in the outer ring are for viewing only. **Load detail here** makes an area editable.
+- Generated bus routes are not real timetables. Mapped subway lines use distinct but not official colours.
+- Vehicles and people are simple procedural models, and some looks are still rough (repeating sidewalk pattern, flat-looking trees from above, no ambient occlusion).
 - Plans are saved in your browser only. Use a share link to move a plan to another device.
 
----
+## Contributing
 
-## For developers
-
-- Architecture and design decisions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DECISIONS.md](docs/DECISIONS.md).
-- Photo textures, skies and tree images are CC0 or CC-BY; credits are in [ASSETS-CREDITS.md](ASSETS-CREDITS.md).
-- Before committing, run `npm run build && npm test`. Keep `src/sim` free of three.js and DOM code.
-- Every push to `main` is tested and deployed automatically to GitHub Pages (`.github/workflows/pages.yml`, base path `/Ptah/`). To build the same thing locally, run `npm run build:pages`.
+Run `npm run build && npm test` before committing, and keep `src/sim` free of three.js and DOM code. Every push to `main` is tested and deployed automatically to GitHub Pages (`.github/workflows/pages.yml`).
 
 ## License
 
-Code: BSD 3-Clause (see [LICENSE](LICENSE)). Map data keeps its own licenses (see above).
+Code: [BSD 3-Clause](LICENSE). Map data keeps its own licenses (see above).
