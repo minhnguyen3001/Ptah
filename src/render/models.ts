@@ -11,12 +11,12 @@ import type { AgentKind } from '../sim/simulation';
  *   aSwing  x swing amplitude (radians, sign = phase), y pivot height: walking limbs, animated in the vertex shader
  *   uv      only used by the soft contact-shadow quad (geometry group 1)
  */
-export type ModelKey = 'pedestrian' | 'bicycle' | 'motorcycle' | 'hatchback' | 'sedan' | 'suv' | 'taxi' | 'van' | 'truck' | 'bus' | 'emergency';
+export type ModelKey = 'pedestrian' | 'bicycle' | 'motorcycle' | 'hatchback' | 'sedan' | 'suv' | 'taxi' | 'van' | 'truck' | 'bus' | 'emergency' | 'police' | 'fire' | 'garbage';
 
 /** Which detailed models each agent kind can show; the variant is fixed per agent id. */
 export const NEAR_MODELS: Record<AgentKind, ModelKey[]> = {
   pedestrian: ['pedestrian'], bicycle: ['bicycle'], motorcycle: ['motorcycle'], car: ['hatchback', 'sedan', 'suv', 'sedan'],
-  taxi: ['taxi'], truck: ['van', 'truck', 'van'], bus: ['bus'], emergency: ['emergency'],
+  taxi: ['taxi'], truck: ['van', 'truck', 'van', 'truck', 'garbage'], bus: ['bus'], emergency: ['emergency', 'police', 'fire'], // 'emergency' is the ambulance
 };
 
 /** Stable small hash of an agent id in [0, 1). */
@@ -58,6 +58,9 @@ function part(geo: THREE.BufferGeometry, hex: number, mat: Mat = {}): THREE.Buff
   g.setAttribute('uv', keepUv ?? new THREE.BufferAttribute(new Float32Array(n * 2).fill(0.5), 2));
   return g;
 }
+
+/** Body paint: the instance colour by default, or a fixed livery colour (police, fire, refuse trucks). */
+const paintOf = (body?: number) => (g: THREE.BufferGeometry) => (body === undefined ? part(g, 0xffffff, PAINT) : part(g, body, { ...PAINT, g: 0 }));
 
 const box = (w: number, h: number, l: number, x: number, y: number, z: number) => new THREE.BoxGeometry(w, h, l).translate(x, y, z);
 
@@ -128,7 +131,8 @@ const CARS: Record<'hatchback' | 'sedan' | 'suv', CarSpec> = {
   suv: { L: 4.7, W: 1.9, wb: 2.8, r: 0.38, yb: 0.4, nose: 0.92, belt: 1.12, tail: 1.1, hood: 1.18, deck: -2.18, rf: 0.42, rr: -2.02, roof: 1.76 },
 };
 
-function car(s: CarSpec, extra: THREE.BufferGeometry[] = []): THREE.BufferGeometry {
+function car(s: CarSpec, extra: THREE.BufferGeometry[] = [], body?: number): THREE.BufferGeometry {
+  const paint = paintOf(body);
   const hl = s.L / 2;
   const zw = [s.wb / 2, -s.wb / 2];
   const lower: [number, number][] = [
@@ -141,10 +145,10 @@ function car(s: CarSpec, extra: THREE.BufferGeometry[] = []): THREE.BufferGeomet
   const fz = s.hood + ((s.rf - s.hood) * (yt - s.belt)) / (s.roof - s.belt);
   const rz = s.deck + ((s.rr - s.deck) * (yt - s.belt)) / (s.roof - s.belt);
   const parts = [
-    part(side(lower, s.W, 0.08), 0xffffff, PAINT),
-    part(side([[s.deck, s.belt - 0.06], [s.hood, s.belt - 0.06], [s.hood, s.belt], [s.rf, s.roof], [s.rr, s.roof], [s.deck, s.belt]], s.W - 0.2, 0.07), 0xffffff, PAINT),
+    paint(side(lower, s.W, 0.08)),
+    paint(side([[s.deck, s.belt - 0.06], [s.hood, s.belt - 0.06], [s.hood, s.belt], [s.rf, s.roof], [s.rr, s.roof], [s.deck, s.belt]], s.W - 0.2, 0.07)),
     part(side([[s.deck - 0.03, s.belt + 0.02], [s.hood + 0.03, s.belt + 0.02], [fz + 0.03, yt], [rz - 0.03, yt]], s.W - 0.17, 0), C.glass, GLASS),
-    part(box(s.W - 0.15, yt - s.belt, 0.1, 0, (yt + s.belt) / 2, (s.rf + s.rr) / 2 + 0.05), 0xffffff, PAINT), // B pillar
+    paint(box(s.W - 0.15, yt - s.belt, 0.1, 0, (yt + s.belt) / 2, (s.rf + s.rr) / 2 + 0.05)), // B pillar
     part(box(s.W * 0.46, 0.15, 0.05, 0, s.nose - 0.2, hl), C.plastic, PLASTIC), // grille
     part(box(s.W - 0.04, 0.17, 0.12, 0, s.yb + 0.1, hl - 0.03), C.plastic, PLASTIC), // bumpers
     part(box(s.W - 0.04, 0.17, 0.12, 0, s.yb + 0.1, -hl + 0.03), C.plastic, PLASTIC),
@@ -153,7 +157,7 @@ function car(s: CarSpec, extra: THREE.BufferGeometry[] = []): THREE.BufferGeomet
     ...[-1, 1].flatMap((sx) => [
       part(box(0.34, 0.1, 0.06, sx * (s.W / 2 - 0.24), s.nose - 0.07, hl - 0.01), C.head, { r: 0.1, m: 0.2, e: 1 }),
       part(box(0.3, 0.12, 0.06, sx * (s.W / 2 - 0.2), s.tail - 0.22, -hl + 0.01), C.tail, { r: 0.2, e: 2 }),
-      part(box(0.18, 0.11, 0.08, sx * (s.W / 2 + 0.05), s.belt + 0.08, s.hood - 0.12), 0xffffff, PAINT), // mirrors
+      paint(box(0.18, 0.11, 0.08, sx * (s.W / 2 + 0.05), s.belt + 0.08, s.hood - 0.12)), // mirrors
     ]),
     ...wheels(zw, s.W / 2 - 0.13, s.r, 0.24),
     ...extra,
@@ -162,7 +166,8 @@ function car(s: CarSpec, extra: THREE.BufferGeometry[] = []): THREE.BufferGeomet
 }
 
 /** One-box van / ambulance: tall body, short sloped nose. */
-function van(L: number, W: number, H: number, extra: THREE.BufferGeometry[] = []): THREE.BufferGeometry {
+function van(L: number, W: number, H: number, extra: THREE.BufferGeometry[] = [], body?: number): THREE.BufferGeometry {
+  const paint = paintOf(body);
   const hl = L / 2;
   const r = 0.34;
   const zw = [hl - 0.85, -hl + 0.95];
@@ -172,7 +177,7 @@ function van(L: number, W: number, H: number, extra: THREE.BufferGeometry[] = []
     [hl, 0.46], [hl, 0.92], [hl - 0.35, belt], [hl - 0.95, H - 0.08], [hl - 1.1, H], [-hl + 0.08, H], [-hl, H - 0.1], [-hl, 0.46],
   ];
   return finish([
-    part(side(prof, W, 0.09), 0xffffff, PAINT),
+    paint(side(prof, W, 0.09)),
     // cab glass: windscreen + front side windows (cargo area stays blank)
     part(side([[hl - 1.75, belt + 0.06], [hl - 0.33, belt + 0.06], [hl - 0.9, H - 0.14], [hl - 1.75, H - 0.14]], W + 0.02, 0), C.glass, GLASS),
     part(box(W * 0.5, 0.2, 0.05, 0, 0.75, hl), C.plastic, PLASTIC),
@@ -189,17 +194,19 @@ function van(L: number, W: number, H: number, extra: THREE.BufferGeometry[] = []
   ], W + 0.5, L + 0.6, beam(W * 2.4, hl - 0.2));
 }
 
-function truck(): THREE.BufferGeometry {
+/** Cab-over truck. Defaults: instance-coloured cab and band, white box. Options give a fixed livery. */
+function truck(o: { cab?: number; box?: number; band?: number; extra?: THREE.BufferGeometry[] } = {}): THREE.BufferGeometry {
+  const paint = paintOf(o.cab);
   // cab over engine at the front, white box body behind (old model footprint: z -4.2 .. 4.25)
   const W = 2.4;
   const cab: [number, number][] = [[2.2, 0.75], [4.25, 0.75], [4.25, 2.5], [4.05, 2.95], [2.2, 2.95]];
   const zw = [3.35, -1.9, -3.1];
   return finish([
-    part(side(cab, W, 0.1), 0xffffff, PAINT),
+    paint(side(cab, W, 0.1)),
     part(side([[2.6, 1.75], [4.29, 1.75], [4.29, 2.5], [4.1, 2.82], [2.6, 2.82]], W + 0.02, 0), C.glass, GLASS),
     part(box(W + 0.04, 0.3, 0.06, 0, 1.55, 4.26), C.plastic, PLASTIC),
-    part(side([[-4.2, 0.95], [2.05, 0.95], [2.05, 3.6], [-4.2, 3.6]], 2.5, 0.05), 0xeeeeea, { r: 0.55, m: 0.05 }),
-    part(box(2.52, 0.28, 6.1, 0, 3.25, -1.07), 0xffffff, PAINT), // livery band
+    part(side([[-4.2, 0.95], [2.05, 0.95], [2.05, 3.6], [-4.2, 3.6]], 2.5, 0.05), o.box ?? 0xeeeeea, { r: 0.55, m: 0.05 }),
+    o.band === undefined ? paint(box(2.52, 0.28, 6.1, 0, 3.25, -1.07)) : part(box(2.52, 0.28, 6.1, 0, 3.25, -1.07), o.band, { r: 0.5 }), // livery band
     part(box(1.9, 0.35, 8.2, 0, 0.75, 0), C.plastic, PLASTIC), // chassis
     part(box(W, 0.3, 0.15, 0, 0.62, 4.25), C.plastic, PLASTIC),
     ...[-1, 1].flatMap((sx) => [
@@ -208,6 +215,7 @@ function truck(): THREE.BufferGeometry {
       part(box(0.07, 0.35, 0.2, sx * (W / 2 + 0.12), 2.3, 3.9), C.plastic, PLASTIC),
     ]),
     ...wheels(zw, 1.0, 0.5, 0.38),
+    ...(o.extra ?? []),
   ], 3.0, 9.2, beam(5.5, 4.1, 12));
 }
 
@@ -355,8 +363,33 @@ export function nearGeometry(key: ModelKey): THREE.BufferGeometry {
     case 'emergency': return van(5.6, 2.08, 2.5, [
       part(box(2.1, 0.26, 3.6, 0, 1.25, -0.9), 0xd8342c, { r: 0.4 }), // stripe
       ...[-1, 1].map((sx) => part(box(0.62, 0.16, 0.3, sx * 0.34, 2.58, 1.6), sx > 0 ? 0xff2020 : 0x2060ff, { r: 0.2, e: 4 })),
-    ]);
+    ], 0xf6f6f2);
     case 'truck': return truck();
+    case 'police': {
+      const s = CARS.sedan, mid = (s.rf + s.rr) / 2, W = s.W;
+      return car(s, [
+        part(box(W + 0.03, 0.3, 2.3, 0, 0.66, -0.1), 0x1d3f8a, { r: 0.4 }), // door stripe
+        part(box(0.95, 0.07, 0.3, 0, s.roof + 0.03, mid), C.plastic, PLASTIC), // light bar base
+        part(box(0.42, 0.09, 0.26, -0.24, s.roof + 0.1, mid), 0xff2020, { r: 0.2, e: 4 }),
+        part(box(0.42, 0.09, 0.26, 0.24, s.roof + 0.1, mid), 0x2060ff, { r: 0.2, e: 4 }),
+      ], 0xf2f2f0);
+    }
+    case 'fire': return truck({
+      cab: 0xc4221d, box: 0xc4221d, band: 0xf2f2f0,
+      extra: [
+        ...[-1, 1].map((sx) => part(box(0.09, 0.12, 6.2, sx * 0.36, 3.74, -1.1), 0xb8bcc0, { r: 0.4, m: 0.7 })), // ladder rails
+        ...Array.from({ length: 11 }, (_, i) => part(box(0.8, 0.05, 0.06, 0, 3.75, -4.0 + i * 0.58), 0xb8bcc0, { r: 0.4, m: 0.7 })), // rungs
+        part(box(0.5, 0.12, 0.3, -0.55, 3.0, 3.3), 0xff2020, { r: 0.2, e: 4 }),
+        part(box(0.5, 0.12, 0.3, 0.55, 3.0, 3.3), 0xffffff, { r: 0.2, e: 4 }),
+      ],
+    });
+    case 'garbage': return truck({
+      cab: 0x2f6f45, box: 0x3c8a55, band: 0x2a2f33,
+      extra: [
+        part(box(2.3, 0.9, 0.7, 0, 1.45, -3.9), 0x4a4f55, { r: 0.6, m: 0.3 }), // rear hopper
+        part(box(0.3, 0.14, 0.2, 0, 3.02, 3.3), C.amber, { r: 0.3, e: 4 }),
+      ],
+    });
     case 'bus': return bus();
   }
 }

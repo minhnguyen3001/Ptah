@@ -20,6 +20,18 @@ describe('detailed agent models', () => {
     expect(seen).toEqual(new Set(['hatchback', 'sedan', 'suv']));
   });
 
+  it('emergency vehicles and refuse trucks are varied, with fixed liveries that ignore the instance colour', () => {
+    expect(new Set(NEAR_MODELS.emergency)).toEqual(new Set(['emergency', 'police', 'fire']));
+    expect(NEAR_MODELS.truck).toContain('garbage');
+    for (const key of ['emergency', 'police', 'fire', 'garbage'] as const) {
+      const m = nearGeometry(key).getAttribute('aMat'); // x = colour group: 1 takes the instance colour
+      let instanceColoured = 0;
+      for (let i = 0; i < m.count; i++) if (m.getX(i) === 1) instanceColoured++;
+      // the garbage and fire cabs/bodies are fixed; only mirrors/etc. on them must not use the instance colour either
+      expect(instanceColoured, key).toBe(0);
+    }
+  });
+
   it('models merge into one body group plus two-triangle shadow and headlight quads, within the triangle budget', () => {
     for (const key of keys) {
       const g = nearGeometry(key);
